@@ -2,10 +2,10 @@
 -- PostgreSQL database dump
 --
 
-\restrict 3uYVyj8SoG6cd0yFgGFjYMGAiB0KUvIzz97R18AkHB0jWPuoLqiEfSMnm7Df19V
+\restrict jqY3dZVdPdojNtFyEdAdaL4uIdKq3bJdyqyoY8u7kbkA4nQ9XYaZIYd1QYPCjdQ
 
--- Dumped from database version 15.15 (Debian 15.15-0+deb12u1)
--- Dumped by pg_dump version 15.15 (Debian 15.15-0+deb12u1)
+-- Dumped from database version 15.16 (Debian 15.16-0+deb12u1)
+-- Dumped by pg_dump version 15.16 (Debian 15.16-0+deb12u1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -25,11 +25,11 @@ SET row_security = off;
 CREATE FUNCTION public.cat_data() RETURNS TABLE(cat text, descr text)
     LANGUAGE sql IMMUTABLE
     AS $$
-  SELECT 'International Fixed Income'::text, 'Non-US bonds and fixed income instruments'::text
-  UNION ALL SELECT 'Domestic Fixed Income',  'US bonds and fixed income instruments'
-  UNION ALL SELECT 'Domestic Equity',         'US stocks and equity funds'
-  UNION ALL SELECT 'Cash & Equivalents',      'Money market and cash-like instruments'
-  UNION ALL SELECT 'Alternative',             'Hedge funds, commodities, and other alternatives'
+  SELECT 'IFI'::text, 'International Fixed Income'::text
+  UNION ALL SELECT 'DFI', 'Domestic Fixed Income'
+  UNION ALL SELECT 'DE', 'Domestic Equity'
+  UNION ALL SELECT 'Cash', 'Cash & Equivalents'
+  UNION ALL SELECT 'Alt', 'Alternative'
 $$;
 
 
@@ -42,15 +42,15 @@ ALTER FUNCTION public.cat_data() OWNER TO claude;
 CREATE FUNCTION public.kind_data() RETURNS TABLE(kind text, descr text)
     LANGUAGE sql IMMUTABLE
     AS $$
-  SELECT 'income_dividend'::text,      'Cash dividend payment'::text
-  UNION ALL SELECT 'income_capgain_long',   'Long-term capital gain distribution'
-  UNION ALL SELECT 'income_capgain_short',  'Short-term capital gain distribution'
-  UNION ALL SELECT 'income_interest',       'Interest or daily rate income'
+  SELECT 'i_div'::text,      'Cash dividend payment'::text
+  UNION ALL SELECT 'i_capgain_long',   'Long-term capital gain distribution'
+  UNION ALL SELECT 'i_capgain_short',  'Short-term capital gain distribution'
+  UNION ALL SELECT 'i_int',       'Interest or daily rate income'
   UNION ALL SELECT 'fee',                   'Advisory or platform fee'
-  UNION ALL SELECT 'transfer_out',          'Cash disbursement or withdrawal'
-  UNION ALL SELECT 'transfer_in',           'Cash deposit or contribution'
-  UNION ALL SELECT 'trade_buy',             'Purchase of units or shares'
-  UNION ALL SELECT 'trade_sell',            'Sale of units or shares'
+  UNION ALL SELECT 't_out',          'Cash disbursement or withdrawal'
+  UNION ALL SELECT 't_in',           'Cash deposit or contribution'
+  UNION ALL SELECT 'buy',             'Purchase of units or shares'
+  UNION ALL SELECT 'sell',            'Sale of units or shares'
   UNION ALL SELECT 'other',                 'Uncategorized transaction'
 $$;
 
@@ -93,12 +93,13 @@ CREATE TABLE public.inv (
     qtr text,
     acct integer,
     cat text,
-    sym text,
+    tick text,
     nshares double precision,
     sharep double precision,
     value double precision,
     basis double precision,
-    unreal double precision
+    unreal double precision,
+    key text
 );
 
 
@@ -121,7 +122,7 @@ ALTER TABLE public.kind OWNER TO claude;
 --
 
 CREATE TABLE public.sec (
-    sym text NOT NULL,
+    key text,
     name text
 );
 
@@ -129,16 +130,16 @@ CREATE TABLE public.sec (
 ALTER TABLE public.sec OWNER TO claude;
 
 --
--- Name: xact; Type: TABLE; Schema: public; Owner: claude
+-- Name: xact; Type: TABLE; Schema: public; Owner: nn
 --
 
 CREATE TABLE public.xact (
+    sym text NOT NULL,
     qtr text,
     acct integer,
     date timestamp without time zone,
     kind text,
     cparty integer,
-    sym text,
     units double precision,
     uprice double precision,
     rate double precision,
@@ -147,19 +148,11 @@ CREATE TABLE public.xact (
 );
 
 
-ALTER TABLE public.xact OWNER TO claude;
-
---
--- Name: sec sec_pkey; Type: CONSTRAINT; Schema: public; Owner: claude
---
-
-ALTER TABLE ONLY public.sec
-    ADD CONSTRAINT sec_pkey PRIMARY KEY (sym);
-
+ALTER TABLE public.xact OWNER TO nn;
 
 --
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 3uYVyj8SoG6cd0yFgGFjYMGAiB0KUvIzz97R18AkHB0jWPuoLqiEfSMnm7Df19V
+\unrestrict jqY3dZVdPdojNtFyEdAdaL4uIdKq3bJdyqyoY8u7kbkA4nQ9XYaZIYd1QYPCjdQ
 
