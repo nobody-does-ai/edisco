@@ -1,9 +1,10 @@
 #!/usr/bin/env perl
-use strict;
-use warnings;
+use lib "lib";
+#    BEGIN { use Module::Gather; };
 use common::sense;
 use Nobody::Util;
-use Maildir;
+use MsgDir;
+use Msg;
 BEGIN {
   local(@_) = "$Dir";
   s{dir/*$}{} for @_;
@@ -12,36 +13,22 @@ use Nobody::JSON qw(json);
 use Mail::IMAPClient;
 use IO::Socket::SSL;
 use Digest::MD5 qw(md5_hex);
-use Email::MIME;
-BEGIN {
-  $Email::MIME::ContentType::STRICT_PARAMS =0;
-};
-#gmail/rich.paul.freeman gmail/rich.private.paul
-push(@ARGV, qw( gmail/rich.freeman.paul )) unless @ARGV;
+use Carp::Always;
+push(@ARGV, qw( gmail/rich.freeman.paul gmail/rich.freeman.paul.mpc )) unless @ARGV;
 sub main(@);
-main(@ARGV);
+main($_) for (@ARGV);
 sub main(@) {
   my $pass_entry = resolve_pass_entry(splice(@_,rand(@_),1));
   my $config = load_account_config($pass_entry);
 
-  my $dir = path($config->{maildir});
-  $dir->child($_)->mkdir for qw(cur new tmp);
-  my($idx_file)=$dir->child("index.json");
-  $idx_file->spew("{}") unless $idx_file->exists;
-  my $idx = json->load($idx_file);
-  $idx={} unless ref($idx);
-  eex($idx);
-  $idx->{version} //= 1;
-  $idx->{folder}  //= $config->{target_label};
-  $idx->{uidvalidity} //= undef;
-  $idx->{messages} //= {};
-  $idx->{uids}     //= {};
+  my $dir = MsgDir->new($config);
+  my $idx = $dir->idx;
 
   my $imap = imap($config);
   die "IMAP session was not created\n" unless $imap;
 
   clean_maildir_cur($idx, $dir->child('cur'));
-  json->save($idx_file, $idx);
+  $dir->save_index;
 
   {
     my $folder = $config->{target_label};
@@ -50,7 +37,7 @@ sub main(@) {
     $imap->select($folder) or die "Could not select $folder: $@";
 
     my $uv = eval { $imap->uidvalidity($folder) };
-    $idx->{uidvalidity} = $uv if defined $uv;
+    $dir->set_uidvalidity($uv) if defined $uv;
 
     log_msg(@{$config->{targets}} ? "Starting individual term searches..." : "No targets configured; searching ALL messages...");
 
@@ -72,92 +59,51 @@ sub main(@) {
     @all_uids = uniq(@all_uids);
     log_msg(sprintf("Total unique UIDs to process: %d", scalar @all_uids));
 
-    my @todo_uids = grep { !defined $idx->{uids}{$_} } @all_uids;
+    my @todo_uids = grep { !$dir->uid_known($_) } @all_uids;
     log_msg(sprintf("UIDs not present in index (to fetch): %d", scalar @todo_uids));
 
     my $added = 0;
 
     for my $uid (@todo_uids) {
-      my $raw = $imap->message_string($uid);
-      unless ($raw) {
-        warn "Fetch failed: UID $uid: $@";
-        next;
-      }
-
-      my $h = parse_headers_from_raw($raw);
-      my $mid = $h->{'message-id'};
+      my $raw=$imap->message_string($uid);
+      my ($msg)=Msg->new($raw);
+      my $mid = $msg->message_id;
 
       unless ($mid) {
-        log_msg("WARNING: UID $uid has no Message-ID; skipping (md5=" . md5_hex($raw) . ").");
+        log_msg("WARNING: UID $uid has no Message-ID; skipping (md5=" . $msg->md5 . ").");
         next;
       }
 
-      my $cooked = cook_message($raw, $dir->child('inc'));
-      my $md5 = md5_hex($cooked);
-      my $base = mail_filename($md5);
-      my $cur_target = $dir->child('cur', $base);
-      my $new_target = $dir->child('new', $base);
+      my $cooked = $msg->cook_message($dir->child('inc'));
+      my $md5 = md5_hex(Msg::as_octets($cooked));
+      my $base = Msg::mail_filename($md5);
 
-      if (defined $idx->{messages}{$mid}) {
-        $idx->{uids}{$uid} = $mid;
-        $idx->{messages}{$mid}{uid} //= $uid;
-        if ($cur_target->exists || $new_target->exists) {
+      if (defined $dir->message_record($mid)) {
+        $dir->remember_uid($uid, $mid);
+        if ($dir->has_message_file($base)) {
           next;
         }
         log_msg("WARNING: index has $mid but cur/$base is missing; restaging message from UID $uid.");
       }
 
-      unless ($cur_target->exists || $new_target->exists) {
-        write_maildir_message($dir, $cooked);
+      unless ($dir->has_message_file($base)) {
+        $dir->write_maildir_message($base, $cooked);
       }
 
-      $idx->{messages}{$mid} = {
-        md5     => $md5,
-        uid     => $uid,
-        date    => $h->{date},
-        from    => $h->{from},
-        to      => $h->{to},
-        subject => $h->{subject},
-      };
-      $idx->{uids}{$uid} = $mid;
+      $dir->remember_message($msg, $uid, $md5);
       $added++;
-      json->save($idx_file, $idx) unless $added %10;
+      $dir->save_index unless $added %10;
       log_msg("$added");
     }
 
-    json->save($idx_file, $idx);
+    $dir->save_index;
 
     clean_maildir_cur($idx,$dir->child('cur'));
 
-    my $new_dir = $dir->child('new');
-    my @staged = sort grep { -f $_ && $_->basename !~ /^\./ } $new_dir->children;
-
-    my $promoted = 0;
-    for my $p (@staged) {
-      my $bn = $p->basename;
-      my $raw = $p->slurp_raw;
-      my $md5 = md5_hex($raw);
-      my $canon = mail_filename($md5);
-
-      if ($bn ne $canon) {
-        log_msg("WARNING: new/$bn altered or renamed (md5 is $md5). Deleting and dropping index entries.");
-        $p->remove;
-        drop_messages_by_md5_filename($bn);
-        next;
-      }
-
-      my $dest = $dir->child('cur', $bn);
-      if ($dest->exists) {
-        $p->remove;
-        next;
-      }
-
-      $p->move($dest);
-      $promoted++;
-    }
+    my $promoted = $dir->promote_staged;
 
     clean_maildir_cur($idx,$dir->child('cur'));
-    json->save($idx_file, $idx);
+    $dir->save_index;
 
     log_msg("Sync complete. $added new unique messages downloaded; $promoted promoted into cur/.");
   }
@@ -246,69 +192,7 @@ sub log_msg {
   say $loc[1], ":", $loc[2], ": ", sprintf("[%s] %s", serdate, "@_");
 }
 
-sub cook_message {
-  my ($raw, $incdir) = @_;
-  $incdir->mkdir;
-  my $email = Email::MIME->new($raw);
-  my $body = '';
-  my @att_files;
 
-  $email->walk_parts(sub {
-    my $part = shift;
-    return if $part->subparts;  # skip multipart containers
-    my $ct = $part->content_type // '';
-    $ct =~ s/;.*//;
-    $ct = lc($ct);
-    $ct =~ s/\s+//g;
-    if ($ct eq 'text/plain') {
-      my $text = eval { $part->body_str } // $part->body;
-      $body .= ($body eq '' ? '' : "\n\n") . $text;
-    } else {
-      my $fn = save_attachment($incdir, $ct, $part->body);
-      push @att_files, $fn if defined $fn;
-    }
-  });
-
-  my $h = parse_headers_from_raw($raw);
-  my $cooked = emit_email(
-    from    => $h->{from},
-    to      => $h->{to},
-    date    => $h->{date},
-    mid     => $h->{'message-id'},
-    subject => $h->{subject},
-    body    => $body,
-    xhdrs   => [map { "X-Attachment: $_" } @att_files],
-  );
-  utf8::encode(my $bytes = $cooked);
-  return $bytes;
-}
-
-sub parse_headers_from_raw {
-  my ($raw) = @_;
-  my %h;
-
-  my ($hdr) = $raw =~ /\A(.*?\r?\n)\r?\n/s;
-  $hdr //= $raw;
-  $hdr =~ s/\r?\n[ \t]+/ /g;
-
-  for my $field (qw(Message-ID Date From To Subject)) {
-    if ($hdr =~ /^$field:\s*(.*?)\r?\n/im) {
-      my $v = $1;
-      $v =~ s/\s+$//;
-      $h{lc($field)} = $v;
-    }
-  }
-
-  if (defined $h{'message-id'}) {
-    my $mid = $h{'message-id'};
-    $mid =~ s/^\s*<//;
-    $mid =~ s/>\s*$//;
-    $mid =~ s/\s+$//;
-    $h{'message-id'} = $mid;
-  }
-
-  return \%h;
-}
 
 sub rebuild_md5_manifest {
   my (@cur_dir) = @_;
@@ -320,7 +204,7 @@ sub rebuild_md5_manifest {
       if (-d $p) {
         push(@cur_dir, $p);
       } elsif (-f $p) {
-        my $md5 = md5_hex($p->slurp_raw);
+        my $md5 = Msg->new($p)->md5;
         push @lines, "$md5  " . $p->basename;
       }
     }
@@ -331,24 +215,16 @@ sub rebuild_md5_manifest {
   return $count;
 }
 
-sub drop_message_by_mid {
-  die "usage: drop_message_by_id (idx,mid)" unless @_==2;
-  my ($idx,$mid) = @_;
-  my $rec = $idx->{messages}{$mid} or return;
-  my $uid = $rec->{uid};
-  delete $idx->{uids}{$uid} if defined $uid;
-  delete $idx->{messages}{$mid};
-}
-
-
 sub drop_messages_by_md5_filename {
-  die "drop_messages_by_md5_filename(idx,fname_md5)" unless @_==1;
+  die "drop_messages_by_md5_filename(idx,fname_md5)" unless @_==2;
   my ($idx,$fname_md5) = @_;
-  my $md5 = md5_from_filename($fname_md5) // return;
+  my $md5 = Msg::md5_from_filename($fname_md5) // return;
   for my $mid (keys %{$idx->{messages}}) {
     my $r = $idx->{messages}{$mid} || next;
     next unless defined $r->{md5} && $r->{md5} eq $md5;
-    drop_message_by_mid($mid);
+    my $uid = $r->{uid};
+    delete $idx->{uids}{$uid} if defined $uid;
+    delete $idx->{messages}{$mid};
   }
 }
 
@@ -362,18 +238,18 @@ sub clean_maildir_cur {
     my $bn = $p->basename;
     next if $bn =~ /^\./;
 
-    my $raw = $p->slurp_raw;
-    my $md5 = md5_hex($raw);
-    my $canon = mail_filename($md5);
+    my $msg = Msg->new($p);
+    my $md5 = $msg->md5;
+    my $canon = Msg::mail_filename($md5);
 
     if ($bn eq $canon) {
       next;
     }
 
-    if (defined(md5_from_filename($bn)) && $bn ne $canon) {
+    if (defined(Msg::md5_from_filename($bn)) && $bn ne $canon) {
       log_msg("WARNING: cur/$bn appears altered (md5 is $md5). Deleting and dropping index entries.");
       $p->remove;
-      drop_messages_by_md5_filename($bn);
+      drop_messages_by_md5_filename($idx, $bn);
       next;
     }
 
@@ -390,11 +266,11 @@ sub clean_maildir_cur {
   my %have = map { $_->basename => 1 } grep { -f $_ && $_->basename !~ /^\./ } $cur_dir->children;
   for my $mid (keys %{$idx->{messages}}) {
     my $r = $idx->{messages}{$mid} || next;
-    my $m = mail_filename($r->{md5} // next);
+    my $m = Msg::mail_filename($r->{md5} // next);
     next if $have{$m};
     log_msg("WARNING: index references missing cur/$m for $mid; leaving index record intact.");
   }
 
   my $n = rebuild_md5_manifest($cur_dir);
-  log_msg("Verified cur/ integrity and rebuilt .md5 ($n files).");
+  log_msg("Verified cur/ integrity and rebuilt .md4 ($n files).");
 }

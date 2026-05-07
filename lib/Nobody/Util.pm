@@ -16,6 +16,24 @@ use Carp @Carp::EXPORT_OK;
 sub serdate;
 my($count);
 BEGIN { $count=100 };
+sub find {
+  local(@_)=@_;
+  my(@r);
+  my(@d)=grep { -d $_[$_] } keys @_;
+  my(@f)=grep { !-d $_[$_] } keys @_;
+  @_=@_[@d,@f];
+  while(@_ and -d $_[0]){
+    local($_)=path(shift);
+    if(-d) {
+      my(@tmp)=$_->children();
+      unshift(@_,grep { -d } @tmp);
+      push(@_,grep { !-d } @tmp);
+    } else {
+      push(@_,$_);
+    };
+  };
+  @_;
+};
 sub add_use {
   die "usage: add_use(str,str)" unless @_==2;
   my($pkg)=shift;
@@ -63,16 +81,15 @@ our $VERSION = '0.01';
 require Exporter;
 BEGIN {
   push(@EXPORT , qw(
-    avg         basename    child_wait  class
-    deparse     dirname     file_id     flatten
-    getcwd      getfds      getfl       lcmp
-    lsort       max         maybeRef    methods
-    methods_via min         mkref       nonblock
-    open_fds    pad         pasteLines  safe_blessed
-    safe_can    safe_isa    serdate     serial_maker
-    setfl       sum         uniq        uri
-    vcmp        vsort exports refcount ref_cnt
-    path pp ppx dd ddx ee eex
+    avg       basename  child_wait   class         deparse
+    dirname   file_id   flatten      getcwd        getfds
+    getfl     lcmp      find         lsort         max
+    maybeRef  methods   methods_via  min           mkref
+    nonblock  open_fds  pad          pasteLines    safe_blessed
+    safe_can  safe_isa  serdate      serial_maker  setfl
+    sum       uniq      uri          vcmp          vsort
+    exports   refcount  ref_cnt      path          pp
+    ppx       dd        ddx          ee            eex
     ));
 }
 

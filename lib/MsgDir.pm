@@ -1,23 +1,158 @@
 package MsgDir;
-use strict;
-use warnings;
+use common::sense;
 use Nobody::Util;
+use Nobody::JSON qw(json);
+use Digest::MD5 qw(md5_hex);
+use Msg ();
 require Exporter;
-our @ISA    = qw(Exporter);
+our @ISA = qw(Exporter);
 our @EXPORT = qw(write_maildir_message);
 
-# Atomically deliver $bytes (raw octets) to $maildir/new/$filename via tmp/.
-# Creates cur/, new/, tmp/ as needed. Returns the Path::Tiny object for the
-# delivered message in new/.
+sub new {
+  my $class = shift;
+  my %args = (@_ == 1 && ref($_[0]) eq 'HASH') ? %{$_[0]} : @_;
+
+  die "maildir arg required" unless defined $args{maildir};
+  $args{maildir} = path($args{maildir});
+
+  my $self = bless(\%args, $class);
+  $self->child($_)->mkpath for qw(cur new tmp inc);
+  $self->_load_index;
+  return $self;
+}
+
+sub maildir { shift->{maildir} }
+sub child   { shift->maildir->child(@_) }
+sub idx     { shift->{idx} }
+sub idx_file { shift->child('index.json') }
+
+sub _load_index {
+  my ($self) = @_;
+  my $idx_file = $self->idx_file;
+  $idx_file->spew("{}") unless $idx_file->exists;
+
+  my $idx = json->load($idx_file);
+  $idx = {} unless ref($idx) eq 'HASH';
+  $idx->{version} //= 1;
+  $idx->{folder}  //= $self->{target_label};
+  $idx->{uidvalidity} //= undef;
+  $idx->{messages} //= {};
+  $idx->{uids}     //= {};
+  $self->{idx} = $idx;
+  return $idx;
+}
+
+sub save_index {
+  my ($self) = @_;
+  json->save($self->idx_file, $self->idx);
+}
+
+sub set_folder {
+  my ($self, $folder) = @_;
+  $self->idx->{folder} = $folder;
+}
+
+sub set_uidvalidity {
+  my ($self, $value) = @_;
+  $self->idx->{uidvalidity} = $value;
+}
+
+sub message_record {
+  my ($self, $mid) = @_;
+  return $self->idx->{messages}{$mid};
+}
+
+sub uid_known {
+  my ($self, $uid) = @_;
+  return defined $self->idx->{uids}{$uid};
+}
+
+sub remember_message {
+  my ($self, $msg, $uid, $md5) = @_;
+  my $mid = $msg->mid;
+  die "message id required" unless defined $mid && length $mid;
+
+  $self->idx->{messages}{$mid} = {
+    md5     => $md5,
+    uid     => $uid,
+    date    => $msg->date,
+    from    => $msg->from,
+    to      => $msg->to,
+    subject => $msg->subject,
+  };
+  $self->idx->{uids}{$uid} = $mid if defined $uid;
+  return $self->idx->{messages}{$mid};
+}
+
+sub remember_uid {
+  my ($self, $uid, $mid) = @_;
+  return unless defined $uid && defined $mid;
+  $self->idx->{uids}{$uid} = $mid;
+  $self->idx->{messages}{$mid}{uid} //= $uid if exists $self->idx->{messages}{$mid};
+}
+
+sub drop_message_by_mid {
+  my ($self, $mid) = @_;
+  my $rec = $self->idx->{messages}{$mid} or return;
+  my $uid = $rec->{uid};
+  delete $self->idx->{uids}{$uid} if defined $uid;
+  delete $self->idx->{messages}{$mid};
+}
+
+sub drop_messages_by_md5_filename {
+  my ($self, $filename) = @_;
+  my $md5 = Msg::md5_from_filename($filename) // return;
+  for my $mid (keys %{$self->idx->{messages}}) {
+    my $r = $self->idx->{messages}{$mid} || next;
+    next unless defined $r->{md5} && $r->{md5} eq $md5;
+    $self->drop_message_by_mid($mid);
+  }
+}
+
+sub has_message_file {
+  my ($self, $filename) = @_;
+  return $self->child('cur', $filename)->exists || $self->child('new', $filename)->exists;
+}
+
 sub write_maildir_message {
-  die "usage: write_maildir_message(maildir, filename, bytes)" unless @_ == 3;
-  my ($maildir, $filename, $bytes) = @_;
-  $maildir->child($_)->mkdir for qw(cur new tmp);
-  my $tmp = $maildir->child('tmp', $filename);
-  my $new = $maildir->child('new', $filename);
+  my ($self, @rest) = @_;
+
+  if (!ref($self)) {
+    my $maildir = MsgDir->new(maildir => $self);
+    return $maildir->write_maildir_message(@rest);
+  }
+
+  die "usage: write_maildir_message(filename, bytes) or write_maildir_message(bytes)"
+    unless @rest == 1 || @rest == 2;
+
+  my ($filename, $bytes) = @rest == 2 ? @rest : (undef, $rest[0]);
+  die "message bytes required" unless defined $bytes;
+  $bytes = Msg::as_octets($bytes);
+  $filename //= Msg::mail_filename(md5_hex($bytes));
+
+  my $tmp = $self->child('tmp', $filename);
+  my $new = $self->child('new', $filename);
   $tmp->spew_raw($bytes);
   $tmp->move($new);
   return $new;
+}
+
+sub promote_staged {
+  my ($self) = @_;
+  my $new_dir = $self->child('new');
+  my $promoted = 0;
+
+  for my $p (sort grep { -f $_ && $_->basename !~ /^\./ } $new_dir->children) {
+    my $target = $self->child('cur', $p->basename);
+    if ($target->exists) {
+      $p->remove;
+    } else {
+      $p->move($target);
+      $promoted++;
+    }
+  }
+
+  return $promoted;
 }
 
 1;

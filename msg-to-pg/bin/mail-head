@@ -1,84 +1,86 @@
-#!/usr/bin/perl
-# vim: ts=2 sw=2 ft=perl
-eval 'exec perl -x -wS $0 ${1+"$@"}'
-  if 0;
-$|++;
+#!/usr/bin/env perl
+use lib "lib";
 use common::sense;
-use autodie;
 use Nobody::Util;
-use Nobody::PP;
 use Getopt::WonderBra;
-our(@VERSION) = qw( 0 1 0 );
-# Header installed by /home/nn/bin/mkperl
-our(%opt);
-%opt=(
-  head=>{ map { $_=>1 } qw( date to from subject message-id in-reply-to ) },
-) unless %opt;
-main(@ARGV);
+our(@VERSION)=qw( 0 1 0 );
 
-sub find {
-  local(@_)=@_;
-  my(@r);
-  my(@d)=grep { -d $_[$_] } keys @_;
-  my(@f)=grep { !-d $_[$_] } keys @_;
-  @_=@_[@d,@f];
-  while(@_ and -d $_[0]){
-    local($_)=path(shift);
-    if(-d) {
-      my(@tmp)=$_->children();
-      unshift(@_,grep { -d } @tmp);
-      push(@_,grep { !-d } @tmp);
-    } else {
-      push(@_,$_);
-    };
-  };
-  @_;
-};
+main(@ARGV);
+exit(0);
+
 sub main {
-  our(%head);
-  local(*head)=$opt{head};
-  my($head) = map { qr($_)i } join("","^(",join("|",keys %head),")\$");
-  my ($sub) =sub {
-    local($_)="$_";
-    return 0 unless s{:.*}{};
-    grep { m{$head} } $_;
-  };
-  push(@_,"mail") unless @_;
-  @_=find(@_); 
-  for(@_){
-    my($file)=path($_);
-    my(@lines)=(undef,$file->lines);
-    chomp(@lines);
-    my($m)=0;
-    for(my $i=1;$i<@lines;$i++){
-      local($_)=$lines[$i];
-      last if m{^$};
-      next unless $sub->();
-      ++$m;
-      say "$file:$i: $_";
-    };
-    say "" if $m;
-  };
+  my ($wanted, @paths) = parse_args(@_);
+  @paths = ('mail') unless @paths;
+
+  my @files = find(@paths);
+  for my $name (@files) {
+    my $file = path($name);
+    next unless -f $file;
+    emit_headers($file, $wanted);
+  }
 }
 
-sub help{};
-sub version{};
 INIT {
-  local(*_)=\@ARGV;
-  @_=getopt("h:",@ARGV);
-  my(%hand)=(
-    h=>{
-      sub=>sub {
-        push(@{$opt{head}},shift);
-        @_;
-      }
-    }
+  my %map = (
+    R => 'references',
+    b => '__body__',
+    f => 'from',
+    t => 'to',
+    d => 'date',
+    s => 'subject',
+    m => 'message-id',
+    r => 'in-reply-to',
   );
+  sub flag_to_header {
+    my ($flag) = @_;
+    $flag =~ s/^-//;
+    die "unknown flag: $flag\n" unless exists $map{$flag};
+    return $map{$flag};
+  }
+  sub parse_args {
+    my($optstr,%wanted)=join("",keys %map);
+    local(@_,$_)=@_;
+    @_=getopt($optstr,@_);
+    while(($_=shift)ne'--'){
+      my($header)=flag_to_header($_);
+      $wanted{$header}=1;
+    };
+    $wanted{from}=$wanted{to}=$wanted{subject}=1 unless scalar(keys %wanted);
+    ({ %wanted },@_);
+  }
+}
+sub emit_headers {
+  my ($file, $wanted) = @_;
+  my $lineno = 0;
+  my $in_body = 0;
 
-  while(($_=shift)ne'--'){
-    die "internal error" unless s{^-}{};
-    my($hand)=$hand{$_};
-    die "no option: $_" unless defined $hand;
-    @_=$hand->{sub}->(@_);
-  };
+  for my $line ($file->lines_raw) {
+    ++$lineno;
+    if ($in_body) {
+      next unless $wanted->{__body__};
+      (my $chomped = $line) =~ s/\r?\n\z//;
+      say "$file:$lineno: $chomped";
+      next;
+    }
+
+    if ($line =~ /^\r?\n\z/) {
+      $in_body = 1;
+      next;
+    }
+
+    (my $chomped = $line) =~ s/\r?\n\z//;
+    next unless $chomped =~ /^([^:\s][^:]*)\s*:/;
+
+    my $name = lc $1;
+    next unless $wanted->{$name};
+    say "$file:$lineno: $chomped";
+  }
+}
+
+sub help {
+  print "usage: mail-head [-f|-t|-d|-s|-m|-r|-R|-b] [--] [file_or_dir ...]\n";
+}
+sub version {
+  local($")=".";
+  print "  $0 - @VERSION"; 
 };

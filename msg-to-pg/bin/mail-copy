@@ -1,0 +1,163 @@
+#!/usr/bin/env perl
+use lib "lib";
+use common::sense;
+use autodie;
+use File::Find ();
+use Msg;
+use MsgDir;
+use Nobody::Util;
+
+main(@ARGV);
+
+sub main {
+  die "usage: $0 SRC_MAILDIR DST_MAILDIR\n" unless @_ == 2;
+  my ($src_root, $dst_root) = map { path($_) } @_;
+
+  die "source maildir not found: $src_root\n" unless -d $src_root;
+
+  my $dst = MsgDir->new(maildir => $dst_root);
+  my @msg_files = source_message_files($src_root);
+  my $inc_index = source_inc_index($src_root);
+  my %wanted_inc;
+
+  my ($copied_inc, $copied_msg, $skipped_msg, $indexed_msg, $warned_msg) = (0, 0, 0, 0, 0);
+
+  for my $src (@msg_files) {
+    my $msg = eval { Msg->new($src) };
+    if (!$msg) {
+      warn "skip unreadable message $src: $@\n";
+      $warned_msg++;
+      next;
+    }
+
+    my $filename = $msg->filename;
+    if ($dst->has_message_file($filename)) {
+      $skipped_msg++;
+    } else {
+      $dst->write_maildir_message($filename, $msg->raw);
+      $copied_msg++;
+    }
+
+    my $mid = $msg->message_id;
+    if (defined($mid) && length($mid)) {
+      $dst->remember_message($msg, undef, $msg->md5);
+      $indexed_msg++;
+    } else {
+      warn "message has no Message-ID: $src\n";
+      $warned_msg++;
+    }
+
+    $wanted_inc{$_} = 1 for attachment_names($msg->raw);
+
+    $dst->save_index unless ($copied_msg + $skipped_msg) % 100;
+  }
+
+  for my $name (sort keys %wanted_inc) {
+    my $src = $inc_index->{$name};
+    if (!$src) {
+      warn "missing attachment $name in $src_root/inc\n";
+      $warned_msg++;
+      next;
+    }
+    $copied_inc += copy_inc_file($dst, $src, $name);
+  }
+
+  my $promoted = $dst->promote_staged;
+  $dst->save_index;
+
+  say join " ",
+    "copied_inc=$copied_inc",
+    "copied_msg=$copied_msg",
+    "skipped_msg=$skipped_msg",
+    "indexed_msg=$indexed_msg",
+    "warned_msg=$warned_msg",
+    "promoted=$promoted";
+}
+
+sub source_message_files {
+  my ($root) = @_;
+  my @files;
+
+  File::Find::find(
+    {
+      no_chdir => 1,
+      wanted => sub {
+        my $path = path($File::Find::name);
+        return if -d $path;
+        return if $path->basename =~ /^\./;
+        return if is_under($path, $root->child('inc'));
+        return if is_under($path, $root->child('tmp'));
+        return if $path->basename eq 'index.json';
+        return unless $path->basename =~ /\.eml\z/i;
+        push @files, $path;
+      },
+    },
+    "$root",
+  );
+
+  return sort @files;
+}
+
+sub source_inc_index {
+  my ($root) = @_;
+  my $inc = $root->child('inc');
+  return {} unless -d $inc;
+
+  my %files;
+  File::Find::find(
+    {
+      no_chdir => 1,
+      wanted => sub {
+        my $path = path($File::Find::name);
+        return if -d $path;
+        return if $path->basename =~ /^\./;
+        my $name = $path->basename;
+        if (exists $files{$name} && "$files{$name}" ne "$path") {
+          warn "attachment name collision for $name: $files{$name} vs $path\n";
+          return;
+        }
+        $files{$name} = $path;
+      },
+    },
+    "$inc",
+  );
+
+  return \%files;
+}
+
+sub copy_inc_file {
+  my ($dst, $src, $name) = @_;
+  my $target = $dst->child('inc', $name);
+  $target->parent->mkpath;
+
+  if (-e $target) {
+    my $src_bytes = $src->slurp_raw;
+    my $dst_bytes = $target->slurp_raw;
+    if ($src_bytes ne $dst_bytes) {
+      warn "attachment collision at $target\n";
+    }
+    return 0;
+  }
+
+  $src->copy($target);
+  return 1;
+}
+
+sub attachment_names {
+  my ($raw) = @_;
+  my @names;
+  my ($hdr) = $raw =~ /\A(.*?)\r?\n\r?\n/s;
+  return @names unless defined $hdr;
+
+  $hdr =~ s/\r?\n[ \t]+/ /g;
+  while ($hdr =~ /^X-Attachment:\s*(.*?)\s*$/img) {
+    push @names, $1 if length $1;
+  }
+  return @names;
+}
+
+sub is_under {
+  my ($path, $root) = @_;
+  my $prefix = "$root/";
+  return "$path" eq "$root" || index("$path", $prefix) == 0;
+}

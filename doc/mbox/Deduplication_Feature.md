@@ -30,10 +30,10 @@ Just run the script multiple times with the same output file:
 
 ```bash
 # First run - creates file with 570 messages
-./sms2mbox.pl --input backup1.xml --output messages.mbox --filter paul_family_filter.txt
+./sms2mbox.pl --input backup1.xml --output messages.mbox --filter family_filter.txt
 
 # Second run - loads existing, adds only new messages
-./sms2mbox.pl --input backup2.xml --output messages.mbox --filter paul_family_filter.txt
+./sms2mbox.pl --input backup2.xml --output messages.mbox --filter family_filter.txt
 ```
 
 Output:
