@@ -1,0 +1,46 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use common::sense;
+use autodie;
+use Nobody::Util;
+use Time::Piece;
+use Nobody::JSON;
+use Unicode::NoFancyPants;
+use PgDb;
+our(@VERSION) = qw( 0 1 0 );
+use Text::CSV;
+open(STDERR,">&STDOUT");
+STDOUT->autoflush;
+STDERR->autoflush;
+my($csv)=Text::CSV->new;
+my(@data);
+my(@col);
+@ARGV=qw(Accounts_History.csv) unless @ARGV;
+my $csv = Text::CSV_XS->new ({ binary => 1, auto_diag => 1 });
+while(<$csv>) {
+  s{Run Date}{Date}g;
+  @col = map{ join(" ",split) } split m{,};
+  last;
+};
+my(@row,%row);
+sub fix_date {
+#      my($d,$m,$y)=map { split m{/} } shift;
+  my $dt = shift;
+  serdate(Time::Piece->strptime($dt, "%m/%d/%Y")->epoch);
+};
+my ($ch)=chr(174);
+while(<$csv>){
+  $_=no_fancy_pants($_);
+  $csv->parse($_);
+  @_=$csv->fields($_);
+  @row{@col}=[@_];
+  if($row{Amount}>0){
+    push(@row,{%row});
+  } else {
+    unshift(@row,{%row});
+  };
+};
+eex(\@row);

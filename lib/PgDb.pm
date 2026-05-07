@@ -1,5 +1,4 @@
 package PgDb;
-use lib "lib";
 use DBI;
 use Nobody::PP;
 use Carp::Always;
@@ -42,7 +41,7 @@ sub prepare {
   return $sth;
 }
 sub execute {
-  shift if safe_isa($_[0],"PgDb");
+  my($class)=shift if $_[0]->isa("PgDb");
   my($sth)=prepare(shift);
   $sth->execute;
   $sth;
@@ -102,7 +101,7 @@ sub copy_bulk {
     };
   };
   $sth->execute();
-#      eex(@rows);
+  die "$@" if "$@";
   dbh->pg_putcopydata(join("\n",@rows,""));
   dbh->pg_endcopy();
 }
@@ -117,7 +116,8 @@ sub hash_fetch {
   return \@_;
 };
 sub fetchall_arrayref {
-  shift if safe_isa($_[0],"PgDb");
+  unshift(@_,"PgDb") unless $_[0]->isa("PgDb");
+  my($class)=shift;
   my($sth)=execute(shift);
   die "extra args: @_" if @_;
   $sth->fetchall_arrayref;
