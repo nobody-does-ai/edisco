@@ -1,0 +1,19 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use common::sense;
+use autodie;
+use Nobody::Util;
+use Nobody::PP;
+our(@VERSION) = qw( 0 1 0 );
+
+my($tmp)=path($ENV{TMP});
+my($txt)=join("",<STDIN>);
+my($htm)=$tmp->child("temp.html");
+$htm->spew($txt);
+open(STDIN,"-|","links -dump $htm");
+while(<STDIN>){
+  print;
+};
