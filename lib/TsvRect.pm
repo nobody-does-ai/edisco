@@ -103,7 +103,20 @@ sub new {
       $tmp{$t}=delete $rect{$f};
     };
   };
-
+  if(defined($tmp{cy})) {
+    if(defined($tmp{dy})) {
+      my($cy,$dy)=map { delete $tmp{$_} } qw(cy dy);
+      $tmp{y1}=$tmp{cy}-$tmp{dy}/2;
+      $tmp{y2}=$tmp{cy}+$tmp{dy}/2;
+    }
+  };
+  if(defined($tmp{cx})) {
+    if(defined($tmp{dx})) {
+      my($cx,$dx)=map { delete $tmp{$_} } qw(cx dx);
+      $tmp{x1}=$tmp{cx}-$tmp{dx}/2;
+      $tmp{x2}=$tmp{cx}+$tmp{dx}/2;
+    }
+  };
   for( [ qw(dx x1 x2) ], [ qw(dy y1 y2) ] ) {
     my($d,$a,$b)=@$_;
     if(defined($tmp{$d})){
@@ -118,6 +131,21 @@ sub new {
   };
   my($self)={%tmp};
   bless($self,$class);
+};
+sub centered {
+  my($self)=shift;
+  my($gx,$gy)=(shift,shift);
+  my(%r)=map { $_, $self->$_ } qw( x1 x2 y1 y2 );
+  $r{x1}-=$gx;
+  $r{x2}+=$gx;
+  $r{y1}-=$gy;
+  $r{y2}+=$gx;
+  TsvRect->new( \%r );
+#      $dx+=$gx;
+#      $dy+=$gy;
+#      my($x1,$x2)=($cx-$dx,$cx+$dx);
+#      my($y1,$y2)=($cy-$dy,$cy+$dy);
+#      TsvRect->new(x1=>$x1,x2=>$x2,y1=>$y1,y2=>$y2);
 };
 sub nsort {
   return sort { $a <=> $b } @_;

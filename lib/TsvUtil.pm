@@ -253,7 +253,7 @@ sub pdf_to_png {
   };
   $of->parent->mkdir;
 #      err("xform $if to $of (convert -density 300 )");
-#      system(qw(convert -density 300 ), $if, $of);
+  system(qw(convert -density 300 ), $if, $of);
   if(fork) {
     waitpid(0,0);
     die "convert failed: $?" if $?;

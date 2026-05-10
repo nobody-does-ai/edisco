@@ -927,7 +927,6 @@ sub bodypart_string {
 sub message_to_file {
     my ( $self, $file, @msgs ) = @_;
     use Nobody::Util;
-    eex( \@msgs );
     die "undef" if grep { !defined } @msgs;
     # $file can be a name or a scalar reference (for in memory file)
     # avoid IO::File bug handling scalar refs in perl <= 5.8.8?

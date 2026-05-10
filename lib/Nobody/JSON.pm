@@ -1,5 +1,5 @@
 package Nobody::JSON;
-our @EXPORT    = qw( json );
+our @EXPORT    = qw( json jsonl );
 our @EXPORT_OK = qw( encode_json decode_json );
 our %EXPORT_TAGS = ( all => [ @EXPORT_OK ] );
 BEGIN {
@@ -31,6 +31,19 @@ INIT {
     my($self)=bless([$json],$class);
     $self;
   }; 
+};
+sub jsonl {
+  local(@_)=@_;
+  state($json);
+  unless(defined($json)){
+    my($class)=class(shift);
+    $json=JSON::XS->new;
+    $json->utf8;
+    $json->encode(1);
+    $json->canonical(1);
+    $json==bless([$json],$class);
+  };
+  $json;
 };
 sub json {
   local(@_)=@_;

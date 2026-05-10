@@ -11,11 +11,22 @@ BEGIN {
 }
 require Exporter;
 our @ISA = qw(Exporter);
-our @EXPORT_OK = qw(mail_filename md5_from_filename as_octets);
+our @EXPORT_OK = qw(md5_from_filename as_octets save_attachment_bytes emit_email);
 
 sub new {
-    my ($class, $raw) = @_;
+    my ($class, $raw, @opts) = @_;
     my $self = bless({}, ref($class) || $class);
+    my %opts;
+    if (@opts == 1 && ref($opts[0]) eq 'HASH') {
+        %opts = %{$opts[0]};
+    } else {
+        die "Msg->new options must be key/value pairs" if @opts % 2;
+        %opts = @opts;
+    }
+    my $msgdir = delete $opts{msgdir};
+    $msgdir = delete $opts{maildir} if !defined($msgdir) && exists $opts{maildir};
+    my $cook = delete $opts{cook} // 0;
+    die "unknown Msg->new options: " . join(", ", sort keys %opts) if keys %opts;
 
     if (safe_isa($raw, 'Path::Tiny')) {
         $raw = $raw->slurp_raw;
@@ -25,9 +36,18 @@ sub new {
         die "path/raw must be defined";
     }
 
-    $self->{raw} = $raw;
-    %{$self} = (%{$self}, %{$self->parse_headers()});
+    $self->msgdir($msgdir) if defined $msgdir;
+    $self->_set_raw($raw);
+    $self->cook if $cook;
     return $self;
+}
+sub _set_raw {
+  my ($self, $raw) = @_;
+  die "raw data must be defined" unless defined $raw;
+  $self->{raw} = as_octets($raw);
+  delete @{$self}{qw(mid message-id date from to subject)};
+  %{$self} = (%{$self}, %{$self->parse_headers()});
+  return $self;
 }
 sub raw {
   my ($self) = shift;
@@ -44,19 +64,30 @@ sub from  { $_[0]->{from} }
 sub to    { $_[0]->{to} }
 sub date  { $_[0]->{date} }
 sub subject { $_[0]->{subject} }
-
-# Canonical file sorting target identifier
-sub target_subfolder {
-    my ($self) = @_;
-    return ($self->fr =~ /(cmplaw\.com|dan\.|sarah\.)/i) ? 'counsel' : 'enemy';
+sub msgdir {
+  my ($self, @msgdir) = @_;
+  die "msgdir takes at most one value" if @msgdir > 1;
+  $self->{msgdir} = _coerce_msgdir($msgdir[0]) if @msgdir;
+  return $self->{msgdir};
 }
+
 sub md5 {
   md5_hex(shift->raw);
 }
+
+sub body {
+  my ($self) = @_;
+  my ($body) = $self->raw =~ /\A.*?\r?\n\r?\n(.*)\z/s;
+  $body //= '';
+  $body =~ s/\r\n/\n/g;
+  $body =~ s/\r/\n/g;
+  return $body;
+}
+
 sub md5_from_filename {
   my ($filename) = @_;
   return undef unless defined $filename;
-  return $1 if $filename =~ /\A([0-9a-f]{32})\.eml\z/i;
+  return lc($1) if $filename =~ /\A(?:\d{8}-\d{6}-)?([0-9a-f]{32})\.eml\z/i;
   return undef;
 }
 sub as_octets {
@@ -66,13 +97,23 @@ sub as_octets {
 }
 sub filename {
     my ($self) = @_;
+    my $epoch = $self->epoch;
+    my $stamp = POSIX::strftime('%Y%m%d-%H%M%S', gmtime($epoch));
+    return join('', $stamp, '-', $self->md5, ".eml");
+}
+
+sub epoch {
+    my ($self) = @_;
     my $epoch = 0;
     
     if ($self->date) {
         # Use the message Date header when possible; otherwise sort parse
         # failures deterministically at the Unix epoch.
         eval {
-            my $tp = Time::Piece->strptime($self->date, "%a, %d %b %Y %H:%M:%S %z");
+            local($_)=$self->date;
+            s{\s+$}{};
+            s{\s*\([A-Z][A-Z][A-Z]\)$}{};
+            my $tp = Time::Piece->strptime($_, "%a, %d %b %Y %H:%M:%S %z");
             $epoch = $tp->epoch;
         };
         if ($@) {
@@ -82,27 +123,41 @@ sub filename {
             };
         }
     }
-    
-    my $stamp = POSIX::strftime('%Y%m%d-%H%M%S', gmtime($epoch));
-    return join('', $stamp, '-', $self->md5, ".eml");
+
+    return $epoch;
 }
 
-# Moves data cleanly into the Maildir while separating your counsel
-sub process_to_archive {
-    my ($self, $dir_obj) = @_;
-    die "Archive (MsgDir) object required" unless safe_isa($dir_obj, 'MsgDir');
-    
-    # Process into either 'counsel' or 'enemy'
-    my $sub = $self->target_subfolder();
-    my $m_dir = MsgDir->new(maildir => $dir_obj->child($sub));
-    
-    my $cooked = $self->cook_message($dir_obj->child('inc'));
-    return $m_dir->write_maildir_message($self->filename, $cooked);
+sub cook {
+    my ($self, @msgdir) = @_;
+    die "cook takes at most one msgdir" if @msgdir > 1;
+    $self->msgdir($msgdir[0]) if @msgdir;
+    my $msgdir = $self->msgdir // die "msgdir required to cook message";
+    return $self->_set_raw($self->cook_message($msgdir->inc));
+}
+
+sub save {
+    my ($self, @msgdir) = @_;
+    die "save takes at most one msgdir" if @msgdir > 1;
+    $self->msgdir($msgdir[0]) if @msgdir;
+    my $msgdir = $self->msgdir // die "msgdir required to save message";
+    return $msgdir->write_maildir_message($self->filename, $self->raw);
+}
+
+sub _coerce_msgdir {
+    my ($msgdir) = @_;
+    return undef unless defined $msgdir;
+    return $msgdir if safe_isa($msgdir, 'MsgDir');
+
+    require MsgDir;
+    return MsgDir->new($msgdir) if ref($msgdir) eq 'HASH';
+    return MsgDir->new(maildir => $msgdir)
+        if !ref($msgdir) || safe_isa($msgdir, 'Path::Tiny');
+    die "msgdir must be a MsgDir, maildir path, or MsgDir constructor hash";
 }
 
 sub cook_message {
-    my ($self, $incdir) = @_;
-    $incdir->mkpath unless -d $incdir;
+    my ($self, $inc) = @_;
+    $inc->mkpath unless -d $inc;
     
     my $email = Email::MIME->new($self->raw);
     my $body = '';
@@ -121,7 +176,7 @@ sub cook_message {
             my $text = eval { $part->body_str } // $part->body;
             $body .= ($body eq '' ? '' : "\n\n") . $text;
         } else {
-            my $fn = $self->save_attachment($incdir, $ct, $part);
+            my $fn = $self->save_attachment($inc, $ct, $part);
             push @att_files, $fn if defined $fn;
         }
     });
@@ -135,21 +190,34 @@ sub cook_message {
     return join("\n", $hdrs, "", $body);
 }
 
-sub save_attachment {
-    my ($self, $incdir, $ct, $part) = @_;
-    my $bytes = $part->body;
+sub emit_email {
+    my (%a) = @_;
+    my @hdr;
+    push @hdr, "From: $a{from}"           if defined $a{from};
+    push @hdr, "To: $a{to}"               if defined $a{to};
+    push @hdr, "CC: $a{cc}"               if defined $a{cc};
+    push @hdr, "Date: $a{date}"           if defined $a{date};
+    push @hdr, "Message-ID: $a{mid}"      if defined $a{mid};
+    push @hdr, "Subject: $a{subject}"     if defined $a{subject};
+    push @hdr, @{ $a{xhdrs} // [] };
+    return join("\n", @hdr, '', $a{body} // '');
+}
+
+sub save_attachment_bytes {
+    my ($inc, $ct, $bytes) = @_;
     return undef unless defined $bytes && length($bytes);
-    
     my $md5 = md5_hex($bytes);
     my %ext_map = ('image/jpeg'=>'jpg', 'image/png'=>'png', 'application/pdf'=>'pdf');
     my $ext = $ext_map{$ct} // 'bin';
     my $fn = "${md5}.${ext}";
-    
-    my $dst = $incdir->child($fn);
-    unless ($dst->exists) {
-        $dst->spew_raw($bytes);
-    }
+    my $dst = $inc->child($fn);
+    $dst->spew_raw($bytes) unless $dst->exists;
     return $fn;
+}
+
+sub save_attachment {
+    my ($self, $inc, $ct, $part) = @_;
+    return save_attachment_bytes($inc, $ct, $part->body);
 }
 
 sub parse_headers {

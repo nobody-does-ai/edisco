@@ -2,7 +2,6 @@ package MsgDir;
 use common::sense;
 use Nobody::Util;
 use Nobody::JSON qw(json);
-use Digest::MD5 qw(md5_hex);
 use Msg ();
 require Exporter;
 our @ISA = qw(Exporter);
@@ -10,6 +9,8 @@ our @EXPORT = qw(write_maildir_message);
 
 sub new {
   my $class = shift;
+  return $class->child('new', @_) if ref($class);
+
   my %args = (@_ == 1 && ref($_[0]) eq 'HASH') ? %{$_[0]} : @_;
 
   die "maildir arg required" unless defined $args{maildir};
@@ -23,8 +24,34 @@ sub new {
 
 sub maildir { shift->{maildir} }
 sub child   { shift->maildir->child(@_) }
+sub cur     { shift->child('cur', @_) }
+sub tmp     { shift->child('tmp', @_) }
+sub inc     { shift->child('inc', @_) }
 sub idx     { shift->{idx} }
 sub idx_file { shift->child('index.json') }
+
+sub msg {
+  my ($self, $raw, @opts) = @_;
+  return Msg->new($raw, @opts, msgdir => $self);
+}
+
+sub message_files {
+  my ($self, @folders) = @_;
+  @folders = qw(cur new) unless @folders;
+
+  my @files;
+  for my $folder (@folders) {
+    my $dir = $self->child($folder);
+    next unless -d $dir;
+    push @files, sort grep { -f $_ && $_->basename !~ /^\./ } $dir->children;
+  }
+  return @files;
+}
+
+sub messages {
+  my ($self, @folders) = @_;
+  return map { $self->msg($_) } $self->message_files(@folders);
+}
 
 sub _load_index {
   my ($self) = @_;
@@ -68,8 +95,9 @@ sub uid_known {
 }
 
 sub remember_message {
-  my ($self, $msg, $uid, $md5) = @_;
+  my ($self, $msg, $uid) = @_;
   my $mid = $msg->mid;
+  my $md5 = $msg->md5;
   die "message id required" unless defined $mid && length $mid;
 
   $self->idx->{messages}{$mid} = {
@@ -128,10 +156,10 @@ sub write_maildir_message {
   my ($filename, $bytes) = @rest == 2 ? @rest : (undef, $rest[0]);
   die "message bytes required" unless defined $bytes;
   $bytes = Msg::as_octets($bytes);
-  $filename //= Msg::mail_filename(md5_hex($bytes));
+  $filename //= $self->msg($bytes)->filename;
 
-  my $tmp = $self->child('tmp', $filename);
-  my $new = $self->child('new', $filename);
+  my $tmp = $self->tmp($filename);
+  my $new = $self->new($filename);
   $tmp->spew_raw($bytes);
   $tmp->move($new);
   return $new;
@@ -139,11 +167,11 @@ sub write_maildir_message {
 
 sub promote_staged {
   my ($self) = @_;
-  my $new_dir = $self->child('new');
+  my $new_dir = $self->new;
   my $promoted = 0;
 
   for my $p (sort grep { -f $_ && $_->basename !~ /^\./ } $new_dir->children) {
-    my $target = $self->child('cur', $p->basename);
+    my $target = $self->cur($p->basename);
     if ($target->exists) {
       $p->remove;
     } else {

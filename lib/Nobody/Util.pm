@@ -18,6 +18,17 @@ my($count);
 BEGIN { $count=100 };
 sub find {
   local(@_)=@_;
+  my(%arg);
+  for(@_) {
+    if(ref eq 'HASH'){
+      my(%tmp)=%$_;
+      $_=undef;
+      for(keys %tmp) {
+        $arg{$_}=$tmp{$_};
+      };
+    };
+  }; 
+  @_=grep { defined } @_;
   my(@r);
   my(@d)=grep { -d $_[$_] } keys @_;
   my(@f)=grep { !-d $_[$_] } keys @_;
@@ -658,3 +669,13 @@ This module is free software; you can redistribute it and/or modify it
 under the same terms as Perl itself.
 
 =cut
+unless(caller){
+  local(@_)=qw( a b c d e );
+  {
+    local(@_)=@_;
+    my(@y)=grep_out { m{[bd]} } @_;
+    my(@n)=@_;
+    eex({y=>\@y,n=>\@n});
+  }
+};
+1;
