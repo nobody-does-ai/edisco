@@ -1,0 +1,39 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use common::sense;
+use autodie;
+use Nobody::Util;
+use TsvUtil;
+use TsvFile;
+use TsvGroup;
+use GD ;
+use GD::Image;
+use common::sense;
+use GDUtil;
+our(%base);
+use subs qw(re);
+sub between {
+  my($min,$y1,$y2,$max)=@_;
+  return 0 if(max($min,$max)<min($y1,$y2));
+  return 0 if(min($min,$max)>max($y1,$y2));
+  return 1;
+};
+sub main {
+  @ARGV=map { path($_) } qw( tsv/2025-Q1-000.tsv );
+  for(@ARGV) {
+    my ($f)=TsvFile->new( $_ );
+    my ($r)=$f->rect;
+    my ($i) = GD::Image->new($r->x2, $r->y2, 1);
+    my ($w)=$i->colorAllocate(255,255,255);
+    my ($b)=$i->colorAllocate(255,0,0);
+    my (@c)=($w,$b);
+    my ($c)=0;
+    my (@w)=@{$f->word};
+    my (@r)=@{rows_find(\@w)};
+
+  };
+}
+main;

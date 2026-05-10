@@ -48,12 +48,13 @@ sub rows {
   };
 };
 my($tsv);
+eex("test");
 sub main {
-  json->pretty();
+eex("test");
   @_=sort(glob("tsv/*.tsv"));
+  eex(@_);
   for(@_){
-    eex(TsvFile->new({file=>path($_)}));
-    last;
+    eex(  TsvFile->new({file=>path($_)}) );
   };
 };
 main;

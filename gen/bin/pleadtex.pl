@@ -16,7 +16,7 @@ use open ':std', ':encoding(UTF-8)';
 my $in_bullet = 0;
 my $in_num = 0;
 my $in_alpha = 0;
-
+my $final=0;
 sub tex_escape {
     local ($_) = shift;
     s/\\/\\textbackslash\{\}/g;
@@ -46,7 +46,24 @@ sub close_num {
     $in_num = 0;
   }
 }
-
+sub draft_watermark {
+  print q{
+\documentclass{article}
+\usepackage[landscape,margin=1in]{geometry}
+\usepackage{xcolor}
+};
+};
+sub apply_watermark {
+  unless ($final) {
+    print q{
+    \usepackage{draftwatermark}
+    \SetWatermarkText{DRAFT}
+    \SetWatermarkColor[rgb]{1,0.15,0.15}
+    \SetWatermarkScale{5.5}
+    \SetWatermarkAngle{0}
+    };
+  }
+};
 sub print_preamble {
 print q{
 \documentclass[12pt]{article}
@@ -66,7 +83,7 @@ print q{
 };
 };
 my($preamble)=0;
-@ARGV=glob("*.md") unless @ARGV;
+@ARGV=glob("motion/*.md") unless @ARGV;
 my($OUT);
 while (<>) {
   unless($preamble++) {
@@ -129,19 +146,4 @@ while (<>) {
     $preamble = 0;
     open(STDOUT,">&STDERR");
   }
-}
-print $fh <<'LATEX';
-\documentclass{article}
-\usepackage[landscape,margin=1in]{geometry}
-\usepackage{xcolor}
-LATEX
-
-unless ($final) {
-    print $fh <<'LATEX';
-\usepackage{draftwatermark}
-\SetWatermarkText{DRAFT}
-\SetWatermarkColor[rgb]{1,0.15,0.15}
-\SetWatermarkScale{5.5}
-\SetWatermarkAngle{0}
-LATEX
 }
