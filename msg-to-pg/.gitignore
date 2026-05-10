@@ -4,3 +4,7 @@ sms-smgs
 manus
 sms
 response-to-instrument.eml
+*.jsonl
+michpro
+mime
+

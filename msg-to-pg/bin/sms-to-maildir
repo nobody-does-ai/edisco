@@ -13,12 +13,11 @@
 use lib "lib";
 use common::sense;
 use Nobody::Util;
-use Maildir;
-use MultiHash;
+use MsgDir;
+use Msg qw(save_attachment_bytes emit_email);
 use XML::LibXML::Simple qw(XMLin);
 use POSIX qw(strftime);
 use MIME::Base64 qw(decode_base64);
-use Digest::MD5 qw(md5_hex);
 use Nobody::JSON qw(json);
 
 my %filt; 
@@ -30,32 +29,8 @@ for( qw(
 )) {
 $filt{$_}++;
 };
-sub fr_addr;
-sub to_addr;
-sub date;
-our(@parts,@part,$part,$parts,%parts);
-sub body {
-  return $_->{mms_body} if defined $_->{mms_body};
-  return $_->{body} if defined $_->{body};
-  $DB::single=1;
-  for(@{$_->{attach}}){
-      eex($_);
-  };
-  die "failed to find text";
-};
-sub parts {
-  my($msg)=shift;
-  return {} unless defined $msg->{parts};
-  local(@_)=@{delete $msg->{parts}};
-  for(keys @_){
-    if(defined($_[$_]->{part})) {
-      splice(@_,$_,1,@{$_[$_]->{part}});
-    };
-  };
-  return @_;
-};
 my %opt = (
-  maildir => "mail",
+  maildir => "mail/sms",
   domain  => 'sms.org',
   me      => '6034000820,6037573283,6037620273',
   areas   => '734',
@@ -86,35 +61,6 @@ sub normalize {
   $o="$_";
   $norm{$i}=$o;
 }
-sub fr_addr {
-  my($a);
-  if(defined($a=$_[0]->{mms_addresses})){
-    for(@$a){
-      next unless $_->{type}==137;
-      $a=normalize($_->{address}) ;
-      return $a;
-    }; 
-  } elsif( $_->{type}==1 ) {
-    return normalize($_[0]->{address});
-  } else {
-    return "16034000820";
-  };
-};
-sub to_addr {
-  my($a);
-  if(defined($a=$_[0]->{mms_addresses})){
-    for(@$a){
-      next unless $_->{type}==151;
-      $a=normalize($_->{address}) ;
-      return $a;
-    }; 
-  } elsif( $_->{type}==2 ) {
-    return normalize($_[0]->{address});
-  } else {
-    return "16034000820";
-  };
-};
-
 sub is_me       { $is_me{ normalize($_[0]) // '' } }
 sub is_wanted   {
   my $n = normalize($_[0]);
@@ -128,18 +74,6 @@ sub phone_addr {
   my ($raw, $label) = @_;
   return normalize($raw);
 }
-#    sub phone_addr {
-#      # Return a bare RFC 2822 address for a normalized number, with optional label.
-#      my ($raw, $label) = @_;
-#      my $n = normalize($raw);
-#      $label //= $n;
-#      $label = $n if $label eq '' || $label eq '(Unknown)';
-#      my ($res)=qq{"$label" <$n\@$opt{domain}>};
-#      open(my $addr,">>addr.list");
-#      $addr->say($res);
-#      close($addr);
-#      return $res;
-#    }
 
 sub me_addr { qq{"me" <} . $me_numbers[0] . qq{\@$opt{domain}>} }
 
@@ -148,12 +82,6 @@ sub rfc2822 {
   return strftime("%a, %d %b %Y %H:%M:%S +0000", gmtime(int(($ms||0)/1000)));
 }
 
-
-sub write_message {
-  my ($maildir, $raw) = @_;
-  utf8::encode(my $bytes = $raw);
-  write_maildir_message($maildir, $bytes);
-}
 
 # ----------------------------------------------------------------- SMS loop --
 
@@ -198,7 +126,7 @@ sub handle_sms {
       ],
     );
 
-    write_message($maildir, $raw);
+    $maildir->write_maildir_message($raw);
     $written++;
   }
   return $written;
@@ -248,7 +176,7 @@ sub handle_mms {
 
     # Extract text and binary attachments from parts.
     # XMLin: parts => [ { part => [ {ct=>..., text=>..., data=>...}, ... ] } ]
-    my $incdir = $maildir->child('inc')->mkdir;
+    my $incdir = $maildir->inc;
     my $body = '';
     my @att_files;   # bare filenames in inc/
     for my $pg (@{ $mms->{parts} // [] }) {
@@ -269,7 +197,7 @@ sub handle_mms {
           # other text subtypes: treat as body if non-empty
           $body .= ($body eq '' ? '' : "\n\n") . $text if $text ne '';
         } elsif ($data ne '') {
-          my $fn = save_attachment($incdir, $ct, decode_base64($data));
+          my $fn = save_attachment_bytes($incdir, $ct, decode_base64($data));
           push @att_files, $fn if defined $fn;
         }
       }
@@ -316,30 +244,27 @@ sub handle_mms {
       ],
     );
 
-    my $mtype = $mms->{m_type} // 0;
-    write_message($maildir, $raw);
+    $maildir->write_maildir_message($raw);
     $written++;
   }
   return $written;
 }
 
-my($stime);
-BEGIN {
-  $stime=time;
-};
-sub date {
-  my($date)=$_[0]->{date};
-  $date=int($date/1000) if($date>$stime);
-  die unless defined $date;
-  serdate($date);
-};
 sub main {
-  my $maildir = path($opt{maildir});
-  $maildir->mkdir;
+  local(@_)=@_;
+  @_=map { glob($_) } qw( sms/sms-*.xml );
+  my (@go);
+  eex(scalar(@go),scalar(@_),scalar(@go,@_));
+  @go=grep_out {
+    1
+  } @_;
+  eex(scalar(@go),scalar(@_),scalar(@go,@_));
+  exit(0);
+  my $maildir = MsgDir->new(maildir => $opt{maildir});
   my $total_sms = 0;
   my $total_mms = 0;
-
-  for my $infile (glob('xml/sms-*.xml')) {
+  
+  for my $infile (grep_out {m{[.]xml$}} @_) {
     my $abs = path($infile)->realpath;
     warn "Parsing $abs ...\n";
     my $parser = XML::LibXML->new(huge => 1);
@@ -364,4 +289,4 @@ sub main {
 
   warn "Done. SMS=$total_sms MMS=$total_mms  Maildir=$opt{maildir}\n";
 }
-main();
+main(@ARGV);

@@ -23,7 +23,7 @@ sub main {
   my ($copied_inc, $copied_msg, $skipped_msg, $indexed_msg, $warned_msg) = (0, 0, 0, 0, 0);
 
   for my $src (@msg_files) {
-    my $msg = eval { Msg->new($src) };
+    my $msg = eval { $dst->msg($src) };
     if (!$msg) {
       warn "skip unreadable message $src: $@\n";
       $warned_msg++;
@@ -34,13 +34,13 @@ sub main {
     if ($dst->has_message_file($filename)) {
       $skipped_msg++;
     } else {
-      $dst->write_maildir_message($filename, $msg->raw);
+      $msg->save;
       $copied_msg++;
     }
 
     my $mid = $msg->message_id;
     if (defined($mid) && length($mid)) {
-      $dst->remember_message($msg, undef, $msg->md5);
+      $dst->remember_message($msg, undef);
       $indexed_msg++;
     } else {
       warn "message has no Message-ID: $src\n";

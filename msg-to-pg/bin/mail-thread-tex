@@ -1,0 +1,11 @@
+#!/usr/bin/env perl
+use lib "lib";
+use common::sense;
+use MsgThread qw(format_tex_thread);
+
+unless (@ARGV) {
+  say STDERR "usage: $0 MSGDIR [MSGDIR ...]";
+  exit 2;
+}
+
+print format_tex_thread(@ARGV);

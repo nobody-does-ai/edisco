@@ -1,0 +1,87 @@
+#!/usr/bin/env perl
+# sms-to-maildir -- convert SMS Backup & Restore XML to a plain-text Maildir
+#
+# Filters to messages involving the wanted area codes (default: 734, 603).
+# Phone numbers are normalized to bare 10 digits (NPA-NXX-XXXX, no punctuation)
+# and become user@sms.org addresses.
+# All output is plain RFC 2822 -- no MIME, no inline base64.
+# Binary attachments are decoded to smsdir/inc/<md5>.<ext> (content-addressed;
+# duplicates are hard-linked) and referenced via X-Attachment: headers.
+#
+# Configuration -- edit %opt to change behaviour:
+
+use common::sense;
+use Nobody::Util;
+use Digest::MD5 qw(md5_hex);
+use XML::LibXML::Simple qw(XMLin);
+use POSIX qw(strftime);
+use Nobody::JSON qw(json jsonl);
+our(%norm);
+sub normalize {
+  # Collapse any phone number to bare 10 digits.
+  # Handles: +16035551234  16035551234  (603)555-1234  603.555.1234  etc.
+  my($i,$o);
+  local ($_) = @_;
+  $i="$_";
+  if(defined($_)){
+    s/[^\d]//g;          # strip everything non-digit
+    s/^1(\d{10})$/$1/;   # strip leading country code 1 if present
+  } else {
+    $_="";
+  };
+  #$_='' unless 10==length;
+  $o="$_";
+  $norm{$i}=$o;
+}
+sub md5_save {
+  my ($txt)=shift;
+  my ($fmt)=shift || "%s";
+  my ($md5)=md5_hex($txt);
+  my ($dst)=path(sprintf($fmt,$md5));
+  $dst->touchpath->spew($txt);
+  $dst;
+};
+my(%num);
+sub main {
+  open(STDERR,">&STDOUT");
+  STDERR->autoflush;
+  STDOUT->autoflush;
+  my (@sms,@mms,@calls);
+  my (%res)=( sms=>\@sms, mms=>\@mms, calls=>\@calls );
+  my(@xml)=glob('sms/{sms,calls}-*.xml');
+  my(%seen);
+  while(@xml){
+    my($infile)=splice(@xml,rand(@xml),1);
+    my $abs = path($infile)->realpath;
+    say $abs;
+    my $parser = XML::LibXML->new(huge => 1);
+    my $doc    = $parser->parse_file($abs);
+    my $data = XMLin(
+      $doc,
+      KeepRoot   => 1,
+      KeyAttr    => [],
+      ForceArray => [qw( sms mms part addr parts addrs )],
+    );
+    if(substr(path($infile)->basename,0,1)eq'c') {
+      $data=$data->{calls};
+      $data=$data->{call};
+      local(*_)=$res{calls};
+      for(@$data){
+        push(@_,jsonl->encode($_)) unless $seen{$_}++;
+      };
+    } else {
+      $data=$data->{smses};
+      for(qw(sms mms)) {
+        local(*_)=$res{$_};
+        for(@{$data->{$_}}){
+          push(@_,jsonl->encode($_)) unless $seen{$_}++;
+        };
+      };
+    }
+  }
+  for(keys %res) {
+    path($_.".jsonl")->spew(join("\n",@{$res{$_}}));
+  };
+#      path("sms-mms-calls.json")->spew
+}
+main();

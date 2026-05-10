@@ -1,0 +1,45 @@
+#!/usr/bin/env perl
+use lib "lib";
+use common::sense;
+use MsgThread qw(format_tex_thread);
+use Nobody::Util;
+
+my $out = shift @ARGV;
+unless (defined($out) && @ARGV) {
+  say STDERR "usage: $0 OUT.pdf MSGDIR [MSGDIR ...]";
+  exit 2;
+}
+
+$out = path($out);
+die "output must end in .pdf: $out\n" unless $out->basename =~ /\.pdf\z/i;
+my $outdir = $out->parent;
+$outdir->mkpath;
+
+my $stem = $out->basename;
+$stem =~ s/\.pdf\z//i;
+my $tex = $outdir->child("$stem.tex");
+$tex->spew_utf8(format_tex_thread(@ARGV));
+
+my $latex = find_exe(qw(lualatex pdflatex))
+  // die "could not find lualatex or pdflatex in PATH\n";
+
+system(
+  $latex,
+  qw(-interaction=nonstopmode -halt-on-error),
+  '-output-directory', "$outdir",
+  "$tex",
+);
+die "$latex failed for $tex\n" if $?;
+
+say "wrote $out";
+
+sub find_exe {
+  for my $name (@_) {
+    for my $dir (split /:/, $ENV{PATH} // '') {
+      next unless length $dir;
+      my $path = path($dir)->child($name);
+      return "$path" if -x $path && !-d $path;
+    }
+  }
+  return undef;
+}
