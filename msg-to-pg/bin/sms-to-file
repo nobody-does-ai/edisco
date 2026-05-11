@@ -17,93 +17,153 @@ use Digest::MD5 qw(md5_hex);
 use XML::LibXML::Simple qw(XMLin);
 use POSIX qw(strftime);
 use Nobody::JSON qw(json jsonl);
-our(%norm);
+use Msg::Builder qw(process_parts);
+our(%norm,%opt,%filt);
+INIT {
+  *opt=json->decode(qx(pass sms-import));
+  eex(\%opt);
+  %filt=(%{$opt{filt}},%{$opt{me}});
+}
+
 sub normalize {
   # Collapse any phone number to bare 10 digits.
   # Handles: +16035551234  16035551234  (603)555-1234  603.555.1234  etc.
-  my($i,$o);
-  local ($_) = @_;
-  $i="$_";
-  if(defined($_)){
+  local($_)=shift;
+  return undef if m{[A-Za-z]};
+  my($i)="$_";
+  my @nums=split(m{~});
+  for(@nums){
     s/[^\d]//g;          # strip everything non-digit
     s/^1(\d{10})$/$1/;   # strip leading country code 1 if present
-  } else {
-    $_="";
+    $_=undef unless length==10;
+    $_=undef unless $filt{$_};
   };
-  #$_='' unless 10==length;
-  $o="$_";
-  $norm{$i}=$o;
+  @nums=sort grep { defined } @nums;
+  eex({i=>$i,o=>\@nums});
+  $norm{$i}=\@nums;
+  return @nums ? \@nums : undef;
 }
-sub md5_save {
-  my ($txt)=shift;
-  my ($fmt)=shift || "%s";
-  my ($md5)=md5_hex($txt);
-  my ($dst)=path(sprintf($fmt,$md5));
-  $dst->touchpath->spew($txt);
-  $dst;
+END {
+  eex(\%norm);
 };
 my(%num);
+our(%obj,@obj,@typ,%dead);
+INIT {
+  $dead{$_}=1 for qw( tr_id readable_date subscription_component_name creator ct_l );
+};
+sub clean {
+  state(%addr);
+  local($_)=shift;
+  local(*obj)=$_;
+  local(@typ)=(@typ,ref);
+#      say STDERR __FILE__,":",__LINE__,":@typ";
+  my($key);
+  if(ref eq 'HASH') {
+    for $key(keys %obj) {
+      #          eex({$key=>"$obj{$key}"});
+      if($dead{$key}){
+        delete $obj{$key};
+        next;
+      };
+      if($key eq "address"){
+        $obj{$key}=normalize($obj{$key});
+        delete $obj{$key} unless defined $obj{$key};
+        next;
+      };
+      if($key eq "addrs"){
+        delete $obj{$key};
+        next;
+      };
+      unless(defined($obj{$key}=clean($obj{$key}))) {
+        delete $obj{$key};
+      };
+    }
+  } elsif (ref eq 'ARRAY') {
+    for $key(keys @obj){
+      unless(defined($obj[$key]=clean($obj[$key]))){
+        delete $obj[$key];
+      };
+    };
+  } elsif($_ eq 'null' or $_ eq '(Unknown)') {
+    return undef;
+  } else {
+    return $_;
+  };
+  return $_;
+};
+our(%addr);
+END {
+  eex(\%addr);
+};
 sub main {
   open(STDERR,">&STDOUT");
   STDERR->autoflush;
   STDOUT->autoflush;
-  my($files)=path("sms/sms-mms-files.jsonl");
-  my(%seen,%done);
-  if($files->exists){
-    %done=map{$_,1}split(m{\n+},$files->slurp);
-  };
-  my($msgs)=path("sms/sms-mms-calls.jsonl");
-  if($msgs->exists){
-    %seen=map{$_,1}split(m{\n+},$msgs->slurp);
-  };
-  my (@sms,@mms,@calls);
-  my(@xml)=glob('sms/{sms,calls}-*.xml');
-  for(@xml) {
-    next unless $done{$_};
-    say "done: ", $_;
-    $_=undef;
-  };
-  @xml=grep{defined}@xml;
-  unless(@xml) {
-    say "nothing to do";
-    return;
-  };
-  while(@xml){
-    say (scalar(keys %seen)," msgs seen");
-    say (scalar(keys %done)," files done");
-    my($infile)=splice(@xml,rand(@xml),1);
-    my $abs = path($infile)->realpath;
-    say $abs;
+  my $max_date = time + 86400*365;
+  my $incdir   = path("sms/inc");
+  $incdir->mkpath;
+
+  for my $infile (glob('sms/{sms,calls}-*.xml')) {
+    my $xml_path   = path($infile)->realpath;
+    (my $base      = $xml_path->basename) =~ s/\.xml$//;
+    my $jsonl_path = $xml_path->parent->child("$base.jsonl");
+    my $xml_md5    = md5_hex($xml_path->slurp_raw);
+
+    if ($jsonl_path->exists) {
+      my $fh  = $jsonl_path->openr;
+      my $hdr = eval { json->decode(scalar <$fh>) } // {};
+      close $fh;
+      if (($hdr->{md5} // '') eq $xml_md5) {
+        say "skip: $infile";
+        next;
+      }
+      say "regen: $infile";
+    } else {
+      say "new: $infile";
+    }
+
     my $parser = XML::LibXML->new(huge => 1);
-    my $doc    = $parser->parse_file($abs);
-    my $data = XMLin(
+    my $doc    = $parser->parse_file($xml_path);
+    my $data   = XMLin(
       $doc,
       KeepRoot   => 1,
       KeyAttr    => [],
       ForceArray => [qw( sms mms part addr parts addrs )],
     );
-    if(substr(path($infile)->basename,0,1)eq'c') {
-      $data=$data->{calls};
-      $data=$data->{call};
-      for(@$data){
-        my($json)=jsonl->encode($_);
-        $seen{$json}++;
-      };
+
+    my @lines = (jsonl->encode({md5 => $xml_md5}));
+
+    if (substr($base, 0, 1) eq 'c') {
+      for (@{$data->{calls}{call}}) {
+        $_ = clean($_);
+        next unless defined;
+        next unless grep { $opt{filt}{$_} && !$opt{me}{$_} } @{$_->{address} // []};
+        $_->{date} = int($_->{date}/1000) if $_->{date} > $max_date;
+        my $j = jsonl->encode({date=>serdate($_->{date}),ct=>"call",data=>$_});
+        push @lines, $j unless length($j) > 100000000;
+      }
     } else {
-      $data=$data->{smses};
-      for(qw(sms mms)) {
-        for(@{$data->{$_}}){
-          my($json)=jsonl->encode($_);
-          $seen{$json}++;
-        };
-      };
+      for my $type (qw(sms mms)) {
+        for (@{$data->{smses}{$type}}) {
+          $_ = clean($_);
+          next unless defined;
+          next unless grep { $opt{filt}{$_} && !$opt{me}{$_} } @{$_->{address} // []};
+          $_->{date} = int($_->{date}/1000) if $_->{date} > $max_date;
+          if ($type eq 'mms') {
+            my ($body, $att) = process_parts(delete($_->{parts}), $incdir);
+            $_->{body}        = $body if $body ne '';
+            $_->{attachments} = $att  if @$att;
+          }
+          my $j = jsonl->encode({a=>serdate($_->{date}),b=>$type,data=>$_});
+          push @lines, $j unless length($j) > 100000000;
+        }
+      }
     }
-    $done{$infile}=1;
+
+    my $tmp = path("$jsonl_path.new");
+    $tmp->spew(join("\n", @lines) . "\n");
+    $tmp->move($jsonl_path);
+    say "wrote ", scalar(@lines)-1, " msgs to $jsonl_path";
   }
-  @_=();
-  path("$msgs.new")->spew(join("\n",sort keys %seen));
-  path("$files.new")->spew(join("\n",sort keys %done));
-  path("$msgs.new")->move($msgs);
-  path("$files.new")->move($files);
 }
 main();

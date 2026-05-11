@@ -14,8 +14,18 @@ my(%use);
 use Carp;
 use Carp @Carp::EXPORT_OK;
 sub serdate;
-my($count);
-BEGIN { $count=100 };
+sub grep2(&\@){
+  my($pred)=shift;
+  my($y,$n)=([],[]);
+  for my $key(keys @{$_[0]}){
+    for($_[0]->[$key]) {
+      my($a)=$pred->()?$y:$n;
+      push(@{$a},$_);
+    };
+  };
+  @{$_[0]}=@$n;
+  @$y;
+};
 sub find {
   local(@_)=@_;
   my(%arg);
@@ -61,24 +71,22 @@ sub add_use {
 BEGIN {
   no strict 'subs';
   add_use( Carp         => '( @Carp::EXPORT_OK, @Carp::EXPORT )' );
-  add_use( FindBin  =>    'qw( $Bin $Dir $RealBin $Script $RealScript )' );
-  add_use( common::sense=> '' );
-  add_use( strict=>'' );
-  add_use( warnings=>'' );
+  add_use( Fcntl        =>   '@Fcntl::EXPORT_OK' );
+  add_use( File::stat   =>   '@File::stat::EXPORT_OK' );
+  add_use( FindBin  =>    'qw( $Bin $RealBin $Script $RealScript $Dir )' );
+  add_use( Import::Into => '@Import::Into::EXPORT_OK' );
   add_use( List::Util   => '@List::Util::EXPORT_OK' );
+  add_use( Nobody::PP => '@Nobody::PP::EXPORT_OK' );
+  add_use( POSIX        =>   'qw( strftime mktime ) ' );
+  add_use( Path::Tiny   =>   'qw( path ) ' );
   add_use( Scalar::Util => '@Scalar::Util::EXPORT_OK' );
   add_use( Sub::Util    => '( grep { $_ ne "set_prototype" } @Sub::Util::EXPORT_OK )' );
   add_use( URI          => '@URI::EXPORT');
-  add_use( POSIX        =>   'qw( strftime mktime ) ' );
-  add_use( Fcntl        =>   '@Fcntl::EXPORT_OK' );
-  add_use( File::stat   =>   '@File::stat::EXPORT_OK' );
-  add_use( Path::Tiny   =>   'qw( path ) ' );
-  add_use( Nobody::PP => '@Nobody::PP::EXPORT_OK' );
-  add_use( Import::Into => '@Import::Into::EXPORT_OK' );
+  add_use( common::sense=> '' );
+  add_use( strict=>'' );
+  add_use( warnings=>'' );
 };
 BEGIN {
-#      croak "done" unless grep { /croak/ } @EXPORT;
-#      eex(\%use);
   if ($] >= 5.036) {
     warnings->unimport('experimental::builtin');
   }
@@ -90,18 +98,20 @@ our $VERSION = '0.01';
 # Exporter setup
 # ---------------------------------------------------------------------------
 require Exporter;
+# '<,'>!tr ' ' '\n' | sort -u | xargs -n 5 |column -t
 BEGIN {
   push(@EXPORT , qw(
-    avg       basename  child_wait   class         deparse
-    dirname   file_id   flatten      getcwd        getfds
-    getfl     lcmp      find         lsort         max
-    maybeRef  methods   methods_via  min           mkref
-    nonblock  open_fds  pad          pasteLines    safe_blessed
-    safe_can  safe_isa  serdate      serial_maker  setfl
-    sum       uniq      uri          vcmp          vsort
-    exports   refcount  ref_cnt      path          pp
-    ppx       dd        ddx          ee            eex
-    ));
+    avg           basename      child_wait  class     dd
+    ddx           deparse       dirname     ee        eex
+    exports       file_id       flatten     getcwd    getfds
+    getfl         grep2         lcmp        lsort     max
+    methods       methods_via   min         mkref     nonblock
+    open_fds      pad           pasteLines  path      pp
+    ppx           safe_blessed  safe_can    safe_isa  serdate
+    serial_maker  setfl         sum         uniq      uri
+    vcmp          vsort                               
+    )
+  );
 }
 
 # Re-export everything available from these modules.
@@ -125,23 +135,12 @@ sub exports {
   return defined($pkg)?($pkg=>$EXP{$pkg}):(%EXP);
 };
 BEGIN {
-#      @EXPORT = List::Util::uniq(
-#        splice(@EXPORT),
-#      );
-#      for( qw( strftime mktime path Bin RealBin Script RealScript ), qw( Bin RealBin Script RealScript  ) ){
-#        my($qr)=qr($_);
-#        eex( grep /$qr/, @EXPORT );
-#      };
   @EXPORT_OK=@EXPORT;
   %EXPORT_TAGS = ( all => [ @EXPORT_OK ] );
   require Exporter;
 };
 sub import {
   use Import::Into;
-  my(%i);
-
-  our($pkg)=caller;
-  my($c)=caller;
   shift->export_to_level(1);
   common::sense->import::into(1);
 };
@@ -669,13 +668,3 @@ This module is free software; you can redistribute it and/or modify it
 under the same terms as Perl itself.
 
 =cut
-unless(caller){
-  local(@_)=qw( a b c d e );
-  {
-    local(@_)=@_;
-    my(@y)=grep_out { m{[bd]} } @_;
-    my(@n)=@_;
-    eex({y=>\@y,n=>\@n});
-  }
-};
-1;

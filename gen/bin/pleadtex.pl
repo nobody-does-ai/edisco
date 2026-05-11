@@ -46,26 +46,14 @@ sub close_num {
     $in_num = 0;
   }
 }
-sub draft_watermark {
-  print q{
-\documentclass{article}
-\usepackage[landscape,margin=1in]{geometry}
-\usepackage{xcolor}
-};
-};
 sub apply_watermark {
   unless ($final) {
-    print q{
-    \usepackage{draftwatermark}
-    \SetWatermarkText{DRAFT}
-    \SetWatermarkColor[rgb]{1,0.15,0.15}
-    \SetWatermarkScale{5.5}
-    \SetWatermarkAngle{0}
+    say for qw{
     };
   }
 };
 sub print_preamble {
-print q{
+  say for q{
 \documentclass[12pt]{article}
 \usepackage[margin=1in]{geometry}
 \usepackage{enumitem}
@@ -73,17 +61,29 @@ print q{
 \usepackage[T1]{fontenc}
 \usepackage{newtxtext}
 \usepackage{needspace}
+\usepackage{xcolor}
+\usepackage{draftwatermark-2x}
+\SetWatermarkText{\shortstack{DRAFT \\\\ DRAFT \\\\ DRAFT}}
+\SetWatermarkAngle{90}
+\SetWatermarkScale{1.5}
+\SetWatermarkColor{red!20!white}
 
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0.7em}
-\setlist[enumerate,1]{label=\arabic*., leftmargin=0.45in}
-\setlist[enumerate,2]{label=\alph*., leftmargin=0.45in}
+\setlist[enumerate,1]{label=\arabic*.,leftmargin=0.45in}
+\setlist[enumerate,2]{label=\alph*.,leftmargin=0.45in}
 
 \begin{document}
 };
+#    \SetWatermarkScale{5.5}
 };
 my($preamble)=0;
-@ARGV=glob("motion/*.md") unless @ARGV;
+for(keys @ARGV){
+  last if($ARGV[$_] eq '--');
+  ($_,$final)=(undef,1) if $ARGV[$_] eq '--final';
+};
+@ARGV=grep{defined}@ARGV;
+@ARGV=glob("*.md") unless @ARGV;
 my($OUT);
 while (<>) {
   unless($preamble++) {
@@ -92,6 +92,8 @@ while (<>) {
     $OUT =~ s{md$}{tex};
     open(STDOUT,">",$OUT);
     say STDERR "OUT=$OUT";
+    $OUT =~ s{tex$}{log};
+    open(STDERR,"-|",qw(tee),$OUT);
     print_preamble();
   };
   chomp;

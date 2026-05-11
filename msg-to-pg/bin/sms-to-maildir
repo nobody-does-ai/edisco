@@ -1,292 +1,60 @@
 #!/usr/bin/env perl
-# sms-to-maildir -- convert SMS Backup & Restore XML to a plain-text Maildir
-#
-# Filters to messages involving the wanted area codes (default: 734, 603).
-# Phone numbers are normalized to bare 10 digits (NPA-NXX-XXXX, no punctuation)
-# and become user@sms.org addresses.
-# All output is plain RFC 2822 -- no MIME, no inline base64.
-# Binary attachments are decoded to smsdir/inc/<md5>.<ext> (content-addressed;
-# duplicates are hard-linked) and referenced via X-Attachment: headers.
-#
-# Configuration -- edit %opt to change behaviour:
+# sms-to-maildir -- write per-contact JSONL (from sms-to-file) into a Maildir
 
 use lib "lib";
 use common::sense;
 use Nobody::Util;
 use MsgDir;
-use Msg qw(save_attachment_bytes emit_email);
-use XML::LibXML::Simple qw(XMLin);
-use POSIX qw(strftime);
-use MIME::Base64 qw(decode_base64);
+use Msg::Builder;
 use Nobody::JSON qw(json);
 
-my %filt; 
-for( qw( 
-7342726715
-7343551065
-7346461004
-7346656622
-)) {
-$filt{$_}++;
-};
-my %opt = (
-  maildir => "mail/sms",
-  domain  => 'sms.org',
-  me      => '6034000820,6037573283,6037620273',
-  areas   => '734',
-);
-
-my @me_numbers  = split /,/, $opt{me};
-my @keep_areas  = split /,/, $opt{areas};
-my %is_me       = map { $_ => 1 } @me_numbers;
-
-# ------------------------------------------------------------------ helpers --
-my(%norm);
-END {
-  json->save("norm.json",\%norm);
-};
-sub normalize {
-  # Collapse any phone number to bare 10 digits.
-  # Handles: +16035551234  16035551234  (603)555-1234  603.555.1234  etc.
-  my($i,$o);
-  local ($_) = @_;
-  $i="$_";
-  if(defined($_)){
-    s/[^\d]//g;          # strip everything non-digit
-    s/^1(\d{10})$/$1/;   # strip leading country code 1 if present
-  } else {
-    $_="";
-  };
-  #$_='' unless 10==length;
-  $o="$_";
-  $norm{$i}=$o;
-}
-sub is_me       { $is_me{ normalize($_[0]) // '' } }
-sub is_wanted   {
-  my $n = normalize($_[0]);
-  return 0 unless length($n) == 10;
-  my $area = substr($n, 0, 3);
-  return 1 if $filt{$n};
-  return 0;
-  #  return grep { $_ eq $area } @keep_areas;
-}
-sub phone_addr {
-  my ($raw, $label) = @_;
-  return normalize($raw);
-}
-
-sub me_addr { qq{"me" <} . $me_numbers[0] . qq{\@$opt{domain}>} }
-
-sub rfc2822 {
-  my ($ms) = @_;
-  return strftime("%a, %d %b %Y %H:%M:%S +0000", gmtime(int(($ms||0)/1000)));
-}
-
-
-# ----------------------------------------------------------------- SMS loop --
-
-sub handle_sms {
-  my ($maildir, $sms_list) = @_;
-  my $written = 0;
-
-  for my $sms (@$sms_list) {
-    my $raw_addr = $sms->{address} // '';
-    next if $raw_addr =~ /\@/;
-    next unless is_wanted($raw_addr);
-
-    my $norm    = normalize($raw_addr);
-    my $date_ms = $sms->{date}  // 0;
-    my $type    = $sms->{type}  // 0;   # 1=inbox 2=sent
-    my $body    = $sms->{body}  // '';
-    my $contact = $sms->{contact_name} // '';
-    $contact = '' if $contact eq '(Unknown)';
-
-    my ($from, $to, $subj);
-    if ($type == 1) {
-      $from = phone_addr($norm, $contact);
-      $to   = me_addr();
-      $subj = "SMS from " . ($contact || $norm);
-    } else {
-      $from = me_addr();
-      $to   = phone_addr($norm, $contact);
-      $subj = "SMS to " . ($contact || $norm);
-    }
-
-    my $raw = emit_email(
-      from    => $from,
-      to      => $to,
-      date    => rfc2822($date_ms),
-      mid     => sprintf("<%s.sms\@%s>", $date_ms, $opt{domain}),
-      subject => $subj,
-      body    => $body,
-      xhdrs   => [
-        "X-SMS-Address: $norm",
-        "X-SMS-Type: $type",
-        "X-SMS-Date-MS: $date_ms",
-      ],
-    );
-
-    $maildir->write_maildir_message($raw);
-    $written++;
-  }
-  return $written;
-}
-
-# ----------------------------------------------------------------- MMS loop --
-
-sub handle_mms {
-  my ($maildir, $mms_list) = @_;
-  my $written = 0;
-
-  for my $mms (@$mms_list) {
-    my $raw_addr = $mms->{address} // '';
-    next if $raw_addr =~ /\@rcs\.google\.com/;
-    next if $raw_addr =~ /\@/;
-
-    my $date_ms = $mms->{date}    // 0;
-    my $msg_box = $mms->{msg_box} // 0;   # 1=inbox 2=sent
-    my $contact = $mms->{contact_name} // '';
-    $contact = '' if $contact eq '(Unknown)';
-
-    # Build participant list from <addrs><addr ...> entries.
-    # XMLin gives us: addrs => [ { addr => [ {address=>..., type=>...}, ... ] } ]
-    my @parts;
-    if (ref $mms->{addrs} eq 'ARRAY') {
-      for my $ag (@{ $mms->{addrs} }) {
-        next unless ref $ag eq 'HASH' && ref $ag->{addr} eq 'ARRAY';
-        for my $a (@{ $ag->{addr} }) {
-          next unless ref $a eq 'HASH';
-          my $n = normalize($a->{address} // '');
-          next unless length($n) == 10;
-          push @parts, { norm => $n, type => ($a->{type} // '') };
-        }
-      }
-    }
-    # Fall back to tilde-separated top-level address
-    unless (@parts) {
-      for my $a (split /~/, $raw_addr) {
-        my $n = normalize($a);
-        push @parts, { norm => $n, type => '' } if length($n) == 10;
-      }
-    }
-
-    # Must have at least one wanted non-self participant
-    my @others = grep { !$is_me{$_->{norm}} } @parts;
-    next unless grep { is_wanted($_->{norm}) } @others;
-
-    # Extract text and binary attachments from parts.
-    # XMLin: parts => [ { part => [ {ct=>..., text=>..., data=>...}, ... ] } ]
-    my $incdir = $maildir->inc;
-    my $body = '';
-    my @att_files;   # bare filenames in inc/
-    for my $pg (@{ $mms->{parts} // [] }) {
-      next unless ref $pg eq 'HASH';
-      my $plist = ref $pg->{part} eq 'ARRAY' ? $pg->{part} : [];
-      for my $part (@$plist) {
-        next unless ref $part eq 'HASH';
-        my $ct   = $part->{ct}   // '';
-        my $text = $part->{text} // '';
-        $text = '' if $text eq 'null';
-        my $data = $part->{data} // '';
-        $data = '' if $data eq 'null';
-        if ($ct eq 'text/plain' && $text ne '') {
-          $body .= ($body eq '' ? '' : "\n\n") . $text;
-        } elsif ($ct =~ m{application/smil}i) {
-          # discard -- layout wrapper only
-        } elsif ($ct =~ m{text/}i) {
-          # other text subtypes: treat as body if non-empty
-          $body .= ($body eq '' ? '' : "\n\n") . $text if $text ne '';
-        } elsif ($data ne '') {
-          my $fn = save_attachment_bytes($incdir, $ct, decode_base64($data));
-          push @att_files, $fn if defined $fn;
-        }
-      }
-    }
-    # Skip entirely if there is nothing to say -- these are typically
-    # delivery-receipt shells (m_type=128) that duplicate a real message.
-    next if $body eq '' && !@att_files;
-
-    # Build From/To/CC
-    my $primary = $others[0]{norm};
-    my $label   = $contact ne '' ? $contact : $primary;
-
-    my ($from, $to, $cc);
-    if ($msg_box == 2) {
-      $from = me_addr();
-      $to   = phone_addr($primary, $label);
-      if (@others > 1) {
-        $cc = join(', ', map { phone_addr($_->{norm}) } @others[1..$#others]);
-      }
-    } else {
-      $from = phone_addr($primary, $label);
-      $to   = me_addr();
-      if (@others > 1) {
-        $cc = join(', ', map { phone_addr($_->{norm}) } @others[1..$#others]);
-      }
-    }
-
-    my $subj = ($msg_box == 2 ? "MMS to " : "MMS from ") . $label;
-
-    my $raw = emit_email(
-      from    => $from,
-      to      => $to,
-      (defined $cc ? (cc => $cc) : ()),
-      date    => rfc2822($date_ms),
-      mid     => sprintf("<%s.mms\@%s>", $date_ms, $opt{domain}),
-      subject => $subj,
-      body    => $body,
-      xhdrs   => [
-        "X-MMS-Address: $raw_addr",
-        "X-MMS-Msg-Box: $msg_box",
-        "X-MMS-Date-MS: $date_ms",
-        "X-MMS-Type: " . ($mms->{m_type} // ''),
-        (map { "X-Attachment: $_" } @att_files),
-      ],
-    );
-
-    $maildir->write_maildir_message($raw);
-    $written++;
-  }
-  return $written;
-}
+our %opt;
+*opt = json->decode(qx(pass sms-import));
 
 sub main {
-  local(@_)=@_;
-  @_=map { glob($_) } qw( sms/sms-*.xml );
-  my (@go);
-  eex(scalar(@go),scalar(@_),scalar(@go,@_));
-  @go=grep_out {
-    1
-  } @_;
-  eex(scalar(@go),scalar(@_),scalar(@go,@_));
-  exit(0);
-  my $maildir = MsgDir->new(maildir => $opt{maildir});
-  my $total_sms = 0;
-  my $total_mms = 0;
-  
-  for my $infile (grep_out {m{[.]xml$}} @_) {
-    my $abs = path($infile)->realpath;
-    warn "Parsing $abs ...\n";
-    my $parser = XML::LibXML->new(huge => 1);
-    my $doc    = $parser->parse_file($abs);
-    my $data = XMLin(
-      $doc,
-      KeepRoot   => 1,
-      KeyAttr    => [],
-      ForceArray => [qw( sms mms part addr parts addrs )],
-    );
-    my $root = $data->{smses} or die "Expected <smses> root in $abs\n";
-    $total_sms += handle_sms($maildir, $root->{sms} // []);
-    $total_mms += handle_mms($maildir, $root->{mms} // []);
+  my $maildir  = MsgDir->new(maildir => $opt{maildir});
+  my %bopts    = (domain => $opt{domain}, me => $opt{ms});
+  my ($n_sms, $n_mms) = (0, 0);
+
+  for my $jsonl (map { path($_) } glob('sms/{sms,calls}-*.jsonl')) {
+    warn "Reading $jsonl\n";
+    my $fh = $jsonl->openr;
+    scalar <$fh>;  # skip header line
+    while (my $line = <$fh>) {
+      chomp $line;
+      next unless length $line;
+      my $rec  = json->decode($line);
+      my $type = $rec->{b} // '';
+      my $data = $rec->{data} // {};
+      my $msg;
+      if    ($type eq 'sms') { $msg = Msg::Builder->from_sms($data, %bopts); $n_sms++ if $msg }
+      elsif ($type eq 'mms') { $msg = Msg::Builder->from_mms($data, %bopts); $n_mms++ if $msg }
+      $msg->save($maildir) if $msg;
+    }
   }
 
-  for my $infile (glob("json/*.json")) {
-    warn "Parsing $infile ...\n";
-    my $data = decode_json(path($infile)->slurp);
-    $total_sms += handle_sms($maildir, $data);
-    $total_mms += handle_mms($maildir, $data);
-  }
-
-  warn "Done. SMS=$total_sms MMS=$total_mms  Maildir=$opt{maildir}\n";
+  warn "Done. SMS=$n_sms MMS=$n_mms  Maildir=$opt{maildir}\n";
 }
 main(@ARGV);
+__DATA__
+my info
+-----BEGIN PGP MESSAGE-----
+
+hQIMA8qETAIu6hI/AQ/+Oh5koi2E69ZM571cfoS7XljjXmdkKPfNJbqTiWyNToCP
+3uKXCTMI78fHrG43KWqQhgcst7BRqoxQIQKS6IdNz69CzH2OKVmY8c1CzRAnVSqB
+1+pggpUtFSWvFTp44Pk8dEhX20K8OphQC1yB8ahJOUdcGfAO9nEAuXuxNTiUJliA
+LcNKK5/G7IWFkIM+s48OnXm/vdGKk14HlOEOaVLAt1Ay9M09WpivmZoD1L2QQno6
+cHhCk3Qj0K+fED6PHf/gQjCUOZ+4WeRjjM9j/JacT8SP6aqppx75MfgAldFPExlk
+fUPW4/wCwV+tb0UaSjIXkMN5FqckM7D10D9vhW4mQeoxgE9XTFjD7vOZFpL1Nna1
+YLl/cM57JQ9JaYHOZOytDN61zc6V/ZYOrxQIg/w0ttr6ZBBlvpMSoHyqH8YnXhw8
+8zg8N+ciC9p01BCu/hBDzyjRCc+u/VvPHq/b8AOSbDWwcLiACEiLLKM4KlDXTZ2V
+PzVtQV+UrQt5X3R4GQeLYq9fZqcYguzcwG6S2vUZ1ziKWSmXl/caaMvqgCeqvdpF
+i+1g34b0m7ve2Hi2M5ACFKpwk6n/tenLr+81jl5FVHPlPhVtgoZFnNHFzuVthjZN
+wFpucMgvtOjYdhn2I8r0C5eoKdhosc5TZojmYxI5LDxfn9aXuRZyusPbkmpHp7bS
+wAkBN3j9POX0RckuoQyHKzHXYnND09z2v/uC4FdRTb+DNi1amKBSwRG+oAOG9PCT
+8rt4cN0AKQN5g5yM7HHsKAuv6f84b363zsRur14YH3l3BPTe/SnFBO1p02o2++NA
+4P1DF78vXOhVNCNPcQx9HVdDQyrr1yYez/4Qzuifh+Msue5AMjXaEwTzpeZ7GJNj
+EDxLeCy4H7KP+xmxZAl83L+Cgxe6mnSl6fiOcdyecE/zzIFuBwg1GEOFdV/Ka+d9
+LNl1uxkewryypoU=
+=7xBq
+-----END PGP MESSAGE-----
