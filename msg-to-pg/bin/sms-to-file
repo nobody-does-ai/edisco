@@ -12,6 +12,7 @@
 
 use common::sense;
 use Nobody::Util;
+use Carp::Always;
 use Digest::MD5 qw(md5_hex);
 use XML::LibXML::Simple qw(XMLin);
 use POSIX qw(strftime);
@@ -46,11 +47,30 @@ sub main {
   open(STDERR,">&STDOUT");
   STDERR->autoflush;
   STDOUT->autoflush;
+  my($files)=path("sms/sms-mms-files.jsonl");
+  my(%seen,%done);
+  if($files->exists){
+    %done=map{$_,1}split(m{\n+},$files->slurp);
+  };
+  my($msgs)=path("sms/sms-mms-calls.jsonl");
+  if($msgs->exists){
+    %seen=map{$_,1}split(m{\n+},$msgs->slurp);
+  };
   my (@sms,@mms,@calls);
-  my (%res)=( sms=>\@sms, mms=>\@mms, calls=>\@calls );
   my(@xml)=glob('sms/{sms,calls}-*.xml');
-  my(%seen);
+  for(@xml) {
+    next unless $done{$_};
+    say "done: ", $_;
+    $_=undef;
+  };
+  @xml=grep{defined}@xml;
+  unless(@xml) {
+    say "nothing to do";
+    return;
+  };
   while(@xml){
+    say (scalar(keys %seen)," msgs seen");
+    say (scalar(keys %done)," files done");
     my($infile)=splice(@xml,rand(@xml),1);
     my $abs = path($infile)->realpath;
     say $abs;
@@ -65,23 +85,25 @@ sub main {
     if(substr(path($infile)->basename,0,1)eq'c') {
       $data=$data->{calls};
       $data=$data->{call};
-      local(*_)=$res{calls};
       for(@$data){
-        push(@_,jsonl->encode($_)) unless $seen{$_}++;
+        my($json)=jsonl->encode($_);
+        $seen{$json}++;
       };
     } else {
       $data=$data->{smses};
       for(qw(sms mms)) {
-        local(*_)=$res{$_};
         for(@{$data->{$_}}){
-          push(@_,jsonl->encode($_)) unless $seen{$_}++;
+          my($json)=jsonl->encode($_);
+          $seen{$json}++;
         };
       };
     }
+    $done{$infile}=1;
   }
-  for(keys %res) {
-    path($_.".jsonl")->spew(join("\n",@{$res{$_}}));
-  };
-#      path("sms-mms-calls.json")->spew
+  @_=();
+  path("$msgs.new")->spew(join("\n",sort keys %seen));
+  path("$files.new")->spew(join("\n",sort keys %done));
+  path("$msgs.new")->move($msgs);
+  path("$files.new")->move($files);
 }
 main();
