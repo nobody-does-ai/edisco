@@ -9,8 +9,6 @@ use Nobody::Util;
 use Nobody::PP;
 open(STDIN,"</dev/null");
 our(@VERSION) = qw( 0 1 0 );
-# Header installed by /opt/bin/mkperl
-#!/usr/bin/env perl
 use utf8;
 use open ':std', ':encoding(UTF-8)';
 my $in_bullet = 0;
@@ -62,7 +60,7 @@ sub print_preamble {
 \usepackage{newtxtext}
 \usepackage{needspace}
 \usepackage{xcolor}
-\usepackage{draftwatermark-2x}
+\usepackage{draftwatermark}
 \SetWatermarkText{\shortstack{DRAFT \\\\ DRAFT \\\\ DRAFT}}
 \SetWatermarkAngle{90}
 \SetWatermarkScale{1.5}
@@ -83,7 +81,7 @@ for(keys @ARGV){
   ($_,$final)=(undef,1) if $ARGV[$_] eq '--final';
 };
 @ARGV=grep{defined}@ARGV;
-@ARGV=glob("*.md") unless @ARGV;
+@ARGV=map{path($_)}glob("src/*.md") unless @ARGV;
 my($OUT);
 while (<>) {
   unless($preamble++) {
@@ -146,6 +144,5 @@ while (<>) {
     $in_num = 0;
     $in_alpha = 0;
     $preamble = 0;
-    open(STDOUT,">&STDERR");
   }
 }
