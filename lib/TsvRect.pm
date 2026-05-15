@@ -6,7 +6,6 @@ use Carp::Always;
 use Exporter qw(import);
 use Nobody::PP qw(loc);
 use Nobody::Util;
-use Tsv;
 our(@ISA)=qw(Tsv);
 use common::sense;
 our($DEBUG);

@@ -5,6 +5,7 @@ use common::sense;
 use Nobody::Util;
 use MsgDir;
 use Msg;
+use Msg::Builder;
 BEGIN {
   local(@_) = "$Dir";
   s{dir/*$}{} for @_;
@@ -65,7 +66,8 @@ sub main(@) {
 
     for my $uid (@todo_uids) {
       my $raw=$imap->message_string($uid);
-      my ($msg)=$dir->msg($raw, cook => 1);
+      my $msg = Msg::Builder->from_mime($raw, $dir->inc);
+      $msg->msgdir($dir);
       my $mid = $msg->message_id;
 
       unless ($mid) {
@@ -259,6 +261,7 @@ sub clean_maildir_cur {
     my $r = $dir->idx->{messages}{$mid} || next;
     my $md5 = $r->{md5} // next;
     next if $have{$md5};
+    delete $dir->idx->{messages}{$mid};
     log_msg("WARNING: index references missing cur/ message with md5 $md5 for $mid; leaving index record intact.");
   }
 

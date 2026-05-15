@@ -1,23 +1,15 @@
 package Tie::Snitch;
 use common::sense;
 use Tie::Array;
-use Data::Dump ();
 BEGIN {
   STDOUT->autoflush(1);
 };
 our($AUTOLOAD);
-my(%other)=qw( pp 1 ppx 1 dd 1 ddx 1 );
 sub AUTOLOAD {
   my($pkg,$sub)=map { m{(.*)::(.*)} } $AUTOLOAD;
   say STDERR "$pkg :: $sub";
   my($data);
   if(0){
-  } elsif ($sub eq 'pp') {
-    return Data::Dump::pp(@_);
-  } elsif ($sub eq 'dd') {
-    return Data::Dump::dd(@_);
-  } elsif ($sub eq 'ddx') {
-    return Data::Dump::ddx(@_);
   } elsif ( $sub eq 'TIESCALAR' ) {
     require Tie::StdScalar;
     my($scalar);

@@ -4,7 +4,6 @@ eval 'exec perl -x -wS $0 ${1+"$@"}'
   if 0;
 $|++;
 package TsvWord;
-use lib "lib";
 use common::sense;
 use Nobody::Util;
 use TsvRect;

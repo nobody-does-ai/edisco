@@ -13,9 +13,13 @@ our(@VERSION) = qw( 0 1 0 );
 my($pwd)=path(".");
 unshift(@PATH, $pwd->child("bin"));
 unshift(@PERL5LIB, $pwd->child("lib"));
-open(STDLOG,">>","activate.trace");
-$^F=fileno(STDLOG)+1;
-open(STDLOG,">>","activate.trace");
-die "oops" unless $^F>fileno(STDLOG);
-$ENV{BASH_XTRACEFD}=fileno(STDLOG);
-exec "/bin/bash", "-x";
+if($trace){
+  open(STDLOG,">>","activate.trace");
+  $^F=fileno(STDLOG)+1;
+  open(STDLOG,">>","activate.trace");
+  die "oops" unless $^F>fileno(STDLOG);
+  $ENV{BASH_XTRACEFD}=fileno(STDLOG);
+  exec "/bin/bash", "-x";
+} else {
+  exec "/bin/bash", "-x";
+};

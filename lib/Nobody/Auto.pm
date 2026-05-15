@@ -7,7 +7,6 @@ our $VERSION = '0.01';
 # Nobody::Auto - auto-install missing CPAN modules at runtime.
 #
 # Usage:
-#   use lib '/path/to/lib';
 #   use Nobody::Auto qw( JSON::PP HTTP::Tiny Some::Module );
 #
 # For each module listed, Nobody::Auto will:

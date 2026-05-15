@@ -1,5 +1,4 @@
 package TsvFile;
-use lib "../lib";
 use common::sense;
 use Nobody::Util;
 sub json;

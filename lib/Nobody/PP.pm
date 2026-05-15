@@ -3,7 +3,6 @@ require Exporter;
 *import = \&Exporter::import;
 
 use FindBin qw($RealBin);
-use lib "$RealBin/../lib", "$RealBin/lib";
 use Nobody::Auto qw( common::sense );
 use strict;
 use common::sense;

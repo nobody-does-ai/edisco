@@ -3,7 +3,6 @@ use Nobody::Util;
 use Scalar::Util qw(blessed);
 use Tsv;
 use common::sense;
-use lib "lib";
 require Exporter;
 Exporter->import;
 our(@EXPORT);

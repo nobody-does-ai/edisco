@@ -1,6 +1,5 @@
 package TsvGroup;
 use common::sense;
-use lib 'lib';
 use Tsv;
 use TsvUtil qw(tsv_parse);
 use Nobody::Util;

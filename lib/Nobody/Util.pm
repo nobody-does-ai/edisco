@@ -109,7 +109,7 @@ BEGIN {
     open_fds      pad           pasteLines  path      pp
     ppx           safe_blessed  safe_can    safe_isa  serdate
     serial_maker  setfl         sum         uniq      uri
-    vcmp          vsort                               
+    vcmp          vsort                               find
     )
   );
 }

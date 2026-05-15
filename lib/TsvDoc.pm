@@ -1,7 +1,6 @@
 package TsvDoc;
 use common::sense;
 use Nobody::Util;
-use lib "lib";
 use Tsv;
 use base 'Tsv';
 
