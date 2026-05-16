@@ -21,7 +21,6 @@ use Msg::Builder qw(process_parts);
 our(%norm,%opt,%filt);
 INIT {
   *opt=json->decode(qx(pass sms-import));
-  eex(\%opt);
   %filt=(%{$opt{filt}},%{$opt{me}});
 }
 
@@ -104,6 +103,7 @@ sub main {
   $incdir->mkpath;
 
   for my $infile (glob('sms/{sms,calls}-*.xml')) {
+    eex($infile);
     my $xml_path   = path($infile)->realpath;
     (my $base      = $xml_path->basename) =~ s/\.xml$//;
     my $jsonl_path = $xml_path->parent->child("$base.jsonl");

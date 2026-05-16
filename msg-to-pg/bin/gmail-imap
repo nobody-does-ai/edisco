@@ -43,8 +43,9 @@ sub main(@) {
 
     my @all_uids;
     die "no targets!" unless @{$config->{targets}};
-    if (@{$config->{targets}}) {
-      foreach my $term (@{$config->{targets}}) {
+    my(@t);
+    if (@t=@{$config->{targets}}) {
+      foreach my $term (@t) {
         my $query = qq(TEXT "$term");
         my @results = $imap->search($query);
         log_msg(sprintf("Term [%s]: %d results", $term, scalar @results));

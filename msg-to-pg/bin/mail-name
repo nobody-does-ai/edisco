@@ -1,0 +1,74 @@
+#!/usr/bin/env perl
+use lib "lib";
+use common::sense;
+use Nobody::Util;
+use Getopt::WonderBra;
+our(@VERSION)=qw( 0 1 0 );
+
+main(@ARGV);
+exit(0);
+
+sub main {
+  my ($wanted, @paths) = parse_args(@_);
+  @paths = ('mail') unless @paths;
+
+  my @files = find(@paths);
+  for my $name (@files) {
+    my $file = path($name);
+    next unless -f $file;
+    emit_headers($file, $wanted);
+  }
+}
+
+INIT {
+  my %map = (
+    R => 'references',
+    b => '__body__',
+    f => 'from',
+    t => 'to',
+    d => 'date',
+    s => 'subject',
+    m => 'message-id',
+    r => 'in-reply-to',
+  );
+  sub flag_to_header {
+    my ($flag) = @_;
+    $flag =~ s/^-//;
+    die "unknown flag: $flag\n" unless exists $map{$flag};
+    return $map{$flag};
+  }
+  sub parse_args {
+    my($optstr,%wanted)=join("",keys %map);
+    local(@_,$_)=@_;
+    @_=getopt($optstr,@_);
+    while(($_=shift)ne'--'){
+      my($header)=flag_to_header($_);
+      $wanted{$header}=1;
+    };
+    $wanted{from}=$wanted{to}=$wanted{subject}=1 unless scalar(keys %wanted);
+    ({ %wanted },@_);
+  }
+}
+sub emit_headers {
+  my ($file, $wanted) = @_;
+  my $lineno = 0;
+  my $in_body = 0;
+  my ($re)=map { qr($_)i } join("|",keys %{$wanted});
+  for ($file->lines_raw) {
+    chomp;
+    s{\r}{}g;
+    ++$lineno;
+    last unless length;
+    next if m{^\s};
+    s{\s.*}{};
+    say "$file:$lineno: $_";
+  }
+}
+
+sub help {
+  print "usage: mail-head [-f|-t|-d|-s|-m|-r|-R|-b] [--] [file_or_dir ...]\n";
+}
+sub version {
+  local($")=".";
+  print "  $0 - @VERSION"; 
+};

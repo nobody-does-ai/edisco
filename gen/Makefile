@@ -1,32 +1,32 @@
 src:=$(wildcard src/*.md)
-mds:=$(patsubst src/%,dst/%,$(src))
+mds:=$(patsubst src/%,bld/%,$(src))
 tex:=$(mds:.md=.tex)
 pdf:=$(tex:.tex=.pdf)
+dst:=$(patsubst bld/%,dst/%,$(pdf))
 
 export PATH:=$(PWD)/bin:$(PATH)
 
-all: $(pdf) #pdf/clusterfuck.pdf
-	mv 0* dst
+all: $(dst) #pdf/clusterfuck.pdf
+	
 #    pdf/clusterfuck.pdf: $(PDF)
 #    	pdfunite $(sort $(PDF)) $@
 
-#    pdf/%: %
-#    	@mkdir -p pdf
-#    	ln -f $< $@
 
-prep:
-	cd dst && ln -sf ../src/*
+dst/%.pdf: bld/%.pdf
+	cpto dst $<
 
-$(tex): bin/plea-tex Makefile
+bld/%.md: src/%.md
+	cpto bld $<
 
-$(mds): dst/%: src/%
-	mkdir -p dst
-	cp $< $@
 
-$(pdf): %.pdf: %.tex
-	pdflatex $< >$@.log 2>&1 < /dev/null
+$(tex) $(mds) $(pdf) $(tex): 
 
-$(tex): %.tex: %.md
-	mkdir -p dst
-	plea-tex $< < /dev/null $(ARGS) >$@.log 2>&1
-	ln -sf $@ $@.txt
+$(tex): bin/plea-tex Makefile 
+
+$(mds): bld/%: src/% 
+
+$(pdf): %.pdf: %.tex 
+	cd bld && pdflatex ../$< 2>&1 | tee make.log > /dev/null
+
+$(tex): %.tex: %.md 
+	cd bld && plea-tex ../$<  $(ARGS) 2>&1 | tee make.log > /dev/null
