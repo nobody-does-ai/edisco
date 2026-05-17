@@ -11,6 +11,25 @@ our(@VERSION) = qw( 0 1 0 );
 
 exec qw(make) unless(@ARGV);
 my(@out);
-my($log)=path("log/run-tex.log")->touchpath->realpath;
-open(STDERR,">>",$log);
-eex({ARGV=>\@ARGV});
+sub start {
+  pipe(my $rfd,my $wfd);
+  if(fork) {
+    open(STDIN,"<&".fileno($rfd));
+    return 0;
+  } else {
+    open(STDERR,">&".fileno($wfd));
+    open(STDOUT,">&STDERR");
+    open(STDIN,"</dev/null");
+    return 1;
+  };
+};
+if(start) {
+  exec("pdflatex",@ARGV);
+  die "exec:pdflatex:$!";
+} else {
+  my(@err)=<STDIN>;
+  my($pid)=waitpid(0,0);
+  exit 0 unless $?;
+  eex(\@err);
+  exit($?);
+};

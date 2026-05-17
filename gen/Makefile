@@ -18,14 +18,24 @@ all: $(dst)
 #    	pdfunite $(sort $(PDF)) $@
 
 
-$(dst): dst/%.pdf: bld/%.pdf
+$(dst): dst/%.pdf: bld/%.pdf bld
 	cp $< $@
 
-$(mds): bld/%: src/% 
+dst bld:
+	$(if $(wildcard $@),,mkdir -p $@)
+
+$(mds): bld/%: src/% bld
 	cp $< $@
 
-$(pdf): %.pdf: %.tex bin/run-tex
-	cd bld && run-tex ../$<
+run-bld: $(mds)
+	make -C bld $(not-dir $(pdf))
 
-$(tex): %.tex: %.md bin/plea-tex Makefile 
-	cd bld && plea-tex ../$<
+$(pdf): run-bld
+
+#    $(pdf): %.pdf: %.tex bin/run-tex
+#    	rm -f $@
+#    	cd bld && run-tex ../$<
+#    
+#    $(tex): %.tex: %.md bin/plea-tex Makefile 
+#    	rm -f $@
+#    	cd bld && plea-tex ../$<
