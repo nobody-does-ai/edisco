@@ -18,17 +18,17 @@ all: $(dst)
 #    	pdfunite $(sort $(PDF)) $@
 
 
-$(dst): dst/%.pdf: bld/%.pdf dst
+$(dst): dst/%.pdf: bld/%.pdf $(if $(wildcard dst),,dst)
 	cp $< $@
 
 dst bld:
 	$(if $(wildcard $@),,mkdir -p $@)
 
-$(mds): bld/%: src/% bld
+$(mds): bld/%: src/%  $(if $(wildcard bld),,bld)
 	cp $< $@
 
 run-bld: $(mds)
-	make -C bld $(not-dir $(pdf))
+	make -C bld $(notdir $(pdf))
 
 $(pdf): run-bld
 
