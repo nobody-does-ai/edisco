@@ -86,6 +86,7 @@ sub main(@) {
   };
   @_=grep{defined}@_;
   @_=glob("*.md") unless @_;
+  eex(\@_);
   @_=map { path($_)->basename(".md") } @_;
   while(@_){
     my($path)=shift;
@@ -93,7 +94,6 @@ sub main(@) {
     open(STDIN,"<",$if);
     open(STDERR,"|-","tee",$lf);
     open(STDOUT,">",$of);
-    eex(open_fds(1));
     unless($preamble++) {
       say STDERR "PREAMBLE";
       print_preamble();

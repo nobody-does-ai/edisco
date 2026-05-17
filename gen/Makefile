@@ -18,7 +18,7 @@ all: $(dst)
 #    	pdfunite $(sort $(PDF)) $@
 
 
-$(dst): dst/%.pdf: bld/%.pdf bld
+$(dst): dst/%.pdf: bld/%.pdf dst
 	cp $< $@
 
 dst bld:
