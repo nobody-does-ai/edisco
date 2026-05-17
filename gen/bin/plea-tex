@@ -75,74 +75,76 @@ sub print_preamble {
 };
 #    \SetWatermarkScale{5.5}
 };
-my($preamble)=0;
-for(keys @ARGV){
-  last if($ARGV[$_] eq '--');
-  ($_,$final)=(undef,1) if $ARGV[$_] eq '--final';
+sub textbf {
+  say '\textbf{',shift,'}';
 };
-@ARGV=grep{defined}@ARGV;
-@ARGV=map{path($_)}glob("src/*.md") unless @ARGV;
-my($OUT);
-while (<>) {
-  unless($preamble++) {
-    say STDERR "PREAMBLE";
-    $OUT="$ARGV";
-    $OUT =~ s{md$}{tex};
-    open(STDOUT,">",$OUT);
-    say STDERR "OUT=$OUT";
-    $OUT =~ s{tex$}{log};
-    open(STDERR,"-|",qw(tee),$OUT);
-    print_preamble();
+sub main(@) {
+  my($preamble)=0;
+  for(keys @_){
+    last if($_[$_] eq '--');
+    ($_,$final)=(undef,1) if $_[$_] eq '--final';
   };
-  chomp;
-  s/\r//g;
-  if (/^\s*$/) {
-    close_alpha();
-    print "\n";
-  } elsif (/^---+$/) {
-    say '\doublespacing';
-#        close_num();
-#        print "\\newpage\n";
-  } elsif (/^##\s+(.+)$/) {
-    close_num();
-#        say '\needspace{\baselineskip}';
-#        say '\bigskip';
-    say '\textbf{',$1,'}';
-#        say '\medskip';
-#        print "\\begin{center}\\textbf{" . tex_escape($1) . "}\\end{center}\n";
-  } elsif (/^#\s+(.+)$/) {
-    close_num();
-    print "\\textbf{" . tex_escape($1) . "}\n";
-  } elsif (/^\.\s*(.+)$/) {
-    close_alpha();
-    if (!$in_num) {
-      print "\\begin{enumerate}\n";
-      $in_num = 1;
-    }
-    print "\\item " . tex_escape($1) . "\n";
-  } elsif(/^\s*\*\s*(.+)$/) {
-    if (!$in_bullet) {
-      print "\\begin{itemize}\n";
-      $in_bullet=1;
+  @_=grep{defined}@_;
+  @_=map{path($_)}glob("src/*.md") unless @_;
+  while (<>) {
+    unless($preamble++) {
+      say STDERR "PREAMBLE";
+      for("$_") {
+        s{md$}{tex};
+        open(STDOUT,">",$_);
+        say STDERR "OUT=$_";
+        s{tex$}{log};
+        open(STDERR,"-|",qw(tee),$_);
+      }
+      print_preamble();
     };
-    print "\\item " . tex_escape($1) . "\n";
-  } elsif(/^\)\s*(.+)$/) {
-    if (!$in_alpha) {
-      print "\\begin{enumerate}\n";
-      $in_alpha = 1;
-    }
-    print "\\item " . tex_escape($1) . "\n";
-  } else {
-    close_alpha();
-    print tex_escape($_) . "\n";
-  };
-} continue {
-  if (eof) {
-    close_num();
-    print "\\end{document}\n";
+    chomp;
+    s/\r//g;
+    if (/^\s*$/) {
+      close_alpha();
+      print "\n";
+    } elsif (/^---+$/) {
+      say '\doublespacing';
+      #        close_num();
+      #        print "\\newpage\n";
+    } elsif (/^##\s+(.+)$/) {
+      close_num();
+      textfb($1);
+    } elsif (/^#\s+(.+)$/) {
+      close_num();
+      print "\\textbf{" . tex_escape($1) . "}\n";
+    } elsif (/^\.\s*(.+)$/) {
+      close_alpha();
+      if (!$in_num) {
+        print "\\begin{enumerate}\n";
+        $in_num = 1;
+      }
+      print "\\item " . tex_escape($1) . "\n";
+    } elsif(/^\s*\*\s*(.+)$/) {
+      if (!$in_bullet) {
+        print "\\begin{itemize}\n";
+        $in_bullet=1;
+      };
+      print "\\item " . tex_escape($1) . "\n";
+    } elsif(/^\)\s*(.+)$/) {
+      if (!$in_alpha) {
+        print "\\begin{enumerate}\n";
+        $in_alpha = 1;
+      }
+      print "\\item " . tex_escape($1) . "\n";
+    } else {
+      close_alpha();
+      print tex_escape($_) . "\n";
+    };
+  } continue {
+    if (eof) {
+      close_num();
+      print "\\end{document}\n";
 
-    $in_num = 0;
-    $in_alpha = 0;
-    $preamble = 0;
+      $in_num = 0;
+      $in_alpha = 0;
+      $preamble = 0;
+    }
   }
 }
+main(splice(@ARGV));

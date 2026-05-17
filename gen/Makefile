@@ -1,3 +1,5 @@
+MAKEFLAGS:= $(MAKEFLAGS) -rR
+
 src:=$(wildcard src/*.md)
 mds:=$(patsubst src/%,bld/%,$(src))
 tex:=$(mds:.md=.tex)
@@ -5,28 +7,25 @@ pdf:=$(tex:.tex=.pdf)
 dst:=$(patsubst bld/%,dst/%,$(pdf))
 
 export PATH:=$(PWD)/bin:$(PATH)
+define show
+$(foreach w,$($1),$(warning $w))
+endef
+$(call show,$(dst))
 
-all: $(dst) #pdf/clusterfuck.pdf
+all: $(dst)
 	
 #    pdf/clusterfuck.pdf: $(PDF)
 #    	pdfunite $(sort $(PDF)) $@
 
 
-dst/%.pdf: bld/%.pdf
-	cpto dst $<
-
-bld/%.md: src/%.md
-	cpto bld $<
-
-
-$(tex) $(mds) $(pdf) $(tex): 
-
-$(tex): bin/plea-tex Makefile 
+$(dst): dst/%.pdf: bld/%.pdf
+	cp $< $@
 
 $(mds): bld/%: src/% 
+	cp $< $@
 
-$(pdf): %.pdf: %.tex 
-	cd bld && pdflatex ../$< 2>&1 | tee make.log > /dev/null
+$(pdf): %.pdf: %.tex bin/run-tex
+	cd bld && run-tex ../$<
 
-$(tex): %.tex: %.md 
-	cd bld && plea-tex ../$<  $(ARGS) 2>&1 | tee make.log > /dev/null
+$(tex): %.tex: %.md bin/plea-tex Makefile 
+	cd bld && plea-tex ../$<
