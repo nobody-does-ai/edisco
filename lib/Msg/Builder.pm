@@ -14,8 +14,8 @@ our @EXPORT_OK = qw(emit_email save_attachment_bytes process_parts);
 # Build a cooked Msg from a raw MIME email: extract text, save binary parts.
 sub from_mime {
     my ($class, $raw, $inc) = @_;
-    $inc->mkpath unless -d $inc;
-
+    $inc->mkpath unless -d $inc or !defined $inc;
+    confess("raw not defined") unless defined $raw;
     my $email = Email::MIME->new(Msg::as_octets($raw));
     my $body  = '';
     my @att_files;

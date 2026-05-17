@@ -1,5 +1,4 @@
 #!/usr/bin/env perl
-use lib "lib";
 use common::sense;
 use MsgThread qw(format_tex_thread);
 

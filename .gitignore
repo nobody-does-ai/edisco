@@ -41,3 +41,7 @@ proc-pdf2
 /mail
 mp
 x
+*.tar
+*.tgz
+*.zip
+

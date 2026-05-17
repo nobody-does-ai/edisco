@@ -1,7 +1,6 @@
 #!/usr/bin/env perl
 # sms-to-maildir -- write per-contact JSONL (from sms-to-file) into a Maildir
 
-use lib "lib";
 use common::sense;
 use Nobody::Util;
 use MsgDir;

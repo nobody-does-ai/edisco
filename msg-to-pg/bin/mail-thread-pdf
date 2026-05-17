@@ -1,8 +1,4 @@
 #!/usr/bin/env perl
-use lib "lib";
-use common::sense;
-use MsgThread qw(format_tex_thread);
-use Nobody::Util;
 
 my $out = shift @ARGV;
 unless (defined($out) && @ARGV) {
