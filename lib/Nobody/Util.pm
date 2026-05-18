@@ -71,15 +71,9 @@ sub add_use {
 BEGIN {
   no strict 'subs';
   add_use( Carp         => '( @Carp::EXPORT_OK, @Carp::EXPORT )' );
+  add_use( FindBin  =>    'qw( $Bin $RealBin $Script $RealScript $Dir )' );
   add_use( Fcntl        =>   '@Fcntl::EXPORT_OK' );
   add_use( File::stat   =>   '@File::stat::EXPORT_OK' );
-  add_use( FindBin  =>    'qw( $Bin $RealBin $Script $RealScript $Dir )' );
-  add_use( Import::Into => '@Import::Into::EXPORT_OK' );
-  add_use( List::Util   => '@List::Util::EXPORT_OK' );
-  add_use( Nobody::PP => '@Nobody::PP::EXPORT_OK' );
-  add_use( Fcntl        =>   '@Fcntl::EXPORT_OK' );
-  add_use( File::stat   =>   '@File::stat::EXPORT_OK' );
-  add_use( FindBin  =>    'qw( $Bin $RealBin $Script $RealScript $Dir )' );
   add_use( Import::Into => '@Import::Into::EXPORT_OK' );
   add_use( List::Util   => '@List::Util::EXPORT_OK' );
   add_use( Nobody::PP => '@Nobody::PP::EXPORT_OK' );
@@ -106,19 +100,20 @@ our $VERSION = '0.01';
 require Exporter;
 BEGIN {
   push(@EXPORT , qw(
-avg      basename      carp      child_wait
-class    cluck         confess   croak
-dd       ddx           deparse   dirname
-ee       eex           exports   file_id
-find     flatten       getcwd    getfds
-getfl    grep2         lcmp      lsort
-max      maybeRef      methods   methods_via
-min      mkref         nonblock  open_fds
-pad      pasteLines    path      pp
-ppx      safe_blessed  safe_can  safe_isa
-serdate  serial_maker  setfl     sum
-uniq     uri           vcmp      vsort
-);
+    avg      basename      carp      child_wait
+    class    cluck         confess   croak
+    dd       ddx           deparse   dirname
+    ee       eex           exports   file_id
+    find     flatten       getcwd    getfds
+    getfl    grep2         lcmp      lsort
+    max      maybeRef      methods   methods_via
+    min      mkref         nonblock  open_fds
+    pad      pasteLines    path      pp
+    ppx      safe_blessed  safe_can  safe_isa
+    serdate  serial_maker  setfl     sum
+    uniq     uri           vcmp      vsort
+    )
+  );
 }
 
 # Re-export everything available from these modules.

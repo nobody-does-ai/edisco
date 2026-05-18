@@ -75,9 +75,6 @@ sub print_preamble {
 };
 #    \SetWatermarkScale{5.5}
 };
-sub textbf {
-  say '\textbf{',shift,'}';
-};
 sub main(@) {
   my($preamble)=0;
   for(keys @_){
@@ -86,7 +83,6 @@ sub main(@) {
   };
   @_=grep{defined}@_;
   @_=glob("*.md") unless @_;
-  eex(\@_);
   @_=map { path($_)->basename(".md") } @_;
   while(@_){
     my($path)=shift;
@@ -103,15 +99,20 @@ sub main(@) {
       chomp;
       s/\r//g;
       if (/^\s*$/) {
-        close_alpha();
         print "\n";
+      } elsif (/^\.\s*$/) {
+        close_num();
+      } elsif (/^\)\s*$/) {
+        close_alpha();
+      } elsif (/^\s*\*\s*$/) {
+        close_bullet();
       } elsif (/^---+$/) {
         say '\doublespacing';
         #        close_num();
         #        print "\\newpage\n";
       } elsif (/^##\s+(.+)$/) {
         close_num();
-        say("\\textbf{$1}\n");
+        print "\\textbf{" . tex_escape($1) . "}\n";
       } elsif (/^#\s+(.+)$/) {
         close_num();
         print "\\textbf{" . tex_escape($1) . "}\n";

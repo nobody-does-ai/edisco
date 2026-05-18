@@ -1,0 +1,101 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use common::sense;
+use autodie;
+use Nobody::Util;
+use Nobody::PP;
+open(STDIN,"</dev/null");
+our(@VERSION) = qw( 0 1 0 );
+use utf8;
+use open ':std', ':encoding(UTF-8)';
+my $in_bullet = 0;
+my $in_num = 0;
+my $in_alpha = 0;
+my $final=0;
+use PleaTex::Plea;
+sub main(@) {
+  my($preamble)=0;
+  for(keys @_){
+    last if($_[$_] eq '--');
+    ($_,$final)=(undef,1) if $_[$_] eq '--final';
+  };
+  @_=grep{defined}@_;
+  @_=glob("src/*.md") unless @_;
+  eex(\@_);
+  @_=map {
+    my $src=path($_);
+    [ $src->parent, $src->basename(".md") ];
+  } @_;
+  for(splice(@_)){
+    my($dir,$base)=@{+shift};
+    push(@_,PleaTex::Plea->new("$dir/$base.md"));
+  };
+  if(0){
+    my $path=undef;
+    my($if,$of,$lf)=map { "$path.$_" } qw(md tex pt.log);
+    open(STDIN,"<",$if);
+    open(STDERR,"|-","tee",$lf);
+    open(STDOUT,">",$of);
+    my(@doc); 
+    my($pos)=\@doc;
+  
+    unless($preamble++) {
+      say STDERR "PREAMBLE";
+      print_preamble();
+    };
+
+    while (<STDIN>) {
+      chomp;
+      s/\r//g;
+      if (/^\s*$/) {
+        close_alpha();
+        print "\n";
+      } elsif (/^---+$/) {
+        say '\doublespacing';
+        #        close_num();
+        #        print "\\newpage\n";
+      } elsif (/^##\s+(.+)$/) {
+        close_num();
+        say("\\textbf{$1}\n");
+      } elsif (/^#\s+(.+)$/) {
+        close_num();
+        print "\\textbf{" . tex_escape($1) . "}\n";
+      } elsif (/^\.\s*(.+)$/) {
+        close_alpha();
+        if (!$in_num) {
+          print "\\begin{enumerate}\n";
+          $in_num = 1;
+        }
+        print "\\item " . tex_escape($1) . "\n";
+      } elsif(/^\s*\*\s*(.+)$/) {
+        if (!$in_bullet) {
+          print "\\begin{itemize}\n";
+          $in_bullet=1;
+        };
+        print "\\item " . tex_escape($1) . "\n";
+      } elsif(/^\)\s*(.+)$/) {
+        if (!$in_alpha) {
+          print "\\begin{enumerate}\n";
+          $in_alpha = 1;
+        }
+        print "\\item " . tex_escape($1) . "\n";
+      } else {
+        close_alpha();
+        print tex_escape($_) . "\n";
+      };
+    } continue {
+      if (eof) {
+        close_num();
+        print "\\end{document}\n";
+
+        $in_num = 0;
+        $in_alpha = 0;
+        $preamble = 0;
+      }
+    }
+  }
+};
+main(splice(@ARGV));

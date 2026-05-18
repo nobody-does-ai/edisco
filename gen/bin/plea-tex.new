@@ -113,8 +113,13 @@ sub main(@) {
       chomp;
       s/\r//g;
       if (/^\s*$/) {
-        close_alpha();
         app "\n";
+      } elsif (/^\.\s*$/) {
+        close_num();
+      } elsif (/^\)\s*$/) {
+        close_alpha();
+      } elsif (/^\s*\*\s*$/) {
+        close_bullet();
       } elsif (/^---+$/) {
         app "\\doublespacing\n";
         #        close_num();

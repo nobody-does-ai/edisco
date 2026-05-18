@@ -32,6 +32,8 @@ run-bld: $(mds)
 
 $(pdf): run-bld
 
+clean:
+	rm -f bld/*.* dst/*
 #    $(pdf): %.pdf: %.tex bin/run-tex
 #    	rm -f $@
 #    	cd bld && run-tex ../$<
