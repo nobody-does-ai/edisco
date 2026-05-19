@@ -104,7 +104,7 @@ sub _parse_list {
 sub _parse_item {
   my ($self, $lines, $type) = @_;
   my @buf = (_item_text(shift @$lines));
-  my $nested;
+  my @blocks;
   while (@$lines) {
     my $c = _classify($lines->[0]);
     if ($c eq "blank") {
@@ -112,19 +112,28 @@ sub _parse_item {
       last unless @$lines;
       $c = _classify($lines->[0]);
       if ($c eq "num" || $c eq "alpha" || $c eq "bullet") {
-        $nested = $self->_parse_list($lines, $c)
-          if ($DEPTH{$c} // 0) > ($DEPTH{$type} // 0);
+        if (($DEPTH{$c} // 0) > ($DEPTH{$type} // 0)) {
+          push @blocks, $self->_parse_list($lines, $c);
+          next;
+        }
+        last;
       }
-      last;
+      last if $c =~ /^close_/ || $c eq "head1" || $c eq "head2" || $c eq "cmd";
+      push @blocks, $c eq "quote" ? $self->_parse_quote($lines) : $self->_parse_para($lines);
+      next;
     }
     last if $c eq $type || $c =~ /^close_/;
+    if ($c eq "quote") {
+      push @blocks, $self->_parse_quote($lines);
+      next;
+    }
     my $line = shift @$lines;
     $line =~ s/^\s+|\s+$//g;
     push @buf, $line if length $line;
   }
   return PleaTex::Node::Item->new(
     text => join(" ", @buf),
-    ($nested ? (list => $nested) : ()),
+    (@blocks ? (blocks => \@blocks) : ()),
   );
 }
 

@@ -22,6 +22,7 @@ package PleaTex::Node::Item;
 our @ISA = ('PleaTex::Node');
 sub text { $_[0]{text} }
 sub list { $_[0]{list} }
+sub blocks { $_[0]{blocks} || [] }
 
 package PleaTex::Node::Heading;
 our @ISA = ('PleaTex::Node');
