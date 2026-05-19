@@ -23,6 +23,144 @@ sub tex_escape {
     s/\^/\\textasciicircum\{\}/g;
     return $_;
 }
+sub warn_item_spacing {
+  my($warnings,$path,$line,$marker,$space,$paragraph_has_item)=@_;
+  push(@$warnings,"$path:$line: warning: list item marker '$marker' should be followed by a space")
+    unless length $space;
+  push(@$warnings,"$path:$line: warning: list item should be separated from the previous marked item by a blank line")
+    if $$paragraph_has_item;
+  $$paragraph_has_item=1;
+}
+sub rewrite_source {
+  my($text)=@_;
+  my(@out);
+  my($changes,$paragraph_has_item)=(0,0);
+  for(split(/\n/,$text,-1)) {
+    if (/^\s*$/) {
+      $paragraph_has_item=0;
+      push(@out,$_);
+    } elsif (/^\.\s*$/ || /^\)\s*$/ || /^\s*\*\s*$/ || /^---+$/ || /^##\s+(.+)$/ || /^#\s+(.+)$/) {
+      $paragraph_has_item=0;
+      push(@out,$_);
+    } elsif (/^(\.)(\s*)(.+)$/) {
+      if ($paragraph_has_item) {
+        push(@out,"");
+        $changes++;
+      }
+      unless (length $2) {
+        $_=". $3";
+        $changes++;
+      }
+      $paragraph_has_item=1;
+      push(@out,$_);
+    } elsif(/^(\s*)(\*)(\s*)(.+)$/) {
+      if ($paragraph_has_item) {
+        push(@out,"");
+        $changes++;
+      }
+      unless (length $3) {
+        $_="$1* $4";
+        $changes++;
+      }
+      $paragraph_has_item=1;
+      push(@out,$_);
+    } elsif(/^(\))(\s*)(.+)$/) {
+      if ($paragraph_has_item) {
+        push(@out,"");
+        $changes++;
+      }
+      unless (length $2) {
+        $_=") $3";
+        $changes++;
+      }
+      $paragraph_has_item=1;
+      push(@out,$_);
+    } else {
+      push(@out,$_);
+    };
+  };
+  return(join("\n",@out),$changes);
+}
+sub rewrite_file {
+  my($src)=path(shift);
+  $src=path("$src.md") unless $src->exists;
+  my($text)=$src->slurp_utf8;
+  my($rewritten,$changes)=rewrite_source($text);
+  if ($changes) {
+    $src->spew_utf8($rewritten);
+    say STDERR "$src: rewrote $changes item spacing issue(s)";
+  }
+  return $changes;
+}
+sub parse_document {
+  my($path,$text)=@_;
+  my(@doc,@warnings,@paragraph);
+  my($pending_item,$paragraph_has_item)=(undef,0);
+  my $flush_paragraph=sub {
+    return unless @paragraph;
+    my $node={
+      type => defined($pending_item) ? "item" : "paragraph",
+      text => join(" ", @paragraph),
+    };
+    $node->{list}=$pending_item if defined $pending_item;
+    push(@doc,$node);
+    @paragraph=();
+    $pending_item=undef;
+  };
+  my $line=0;
+  for(split(/\n/,$text)) {
+    $line++;
+    s/\r//g;
+    if (/^\s*$/) {
+      $flush_paragraph->();
+      $paragraph_has_item=0;
+      push(@doc,{ type => "blank" });
+    } elsif (/^\.\s*$/) {
+      $flush_paragraph->();
+      $paragraph_has_item=0;
+      push(@doc,{ type => "close", list => "num" });
+    } elsif (/^\)\s*$/) {
+      $flush_paragraph->();
+      $paragraph_has_item=0;
+      push(@doc,{ type => "close", list => "alpha" });
+    } elsif (/^\s*\*\s*$/) {
+      $flush_paragraph->();
+      $paragraph_has_item=0;
+      push(@doc,{ type => "close", list => "bullet" });
+    } elsif (/^---+$/) {
+      $flush_paragraph->();
+      $paragraph_has_item=0;
+      push(@doc,{ type => "command", name => "doublespacing" });
+    } elsif (/^##\s+(.+)$/) {
+      $flush_paragraph->();
+      $paragraph_has_item=0;
+      push(@doc,{ type => "heading", level => 2, text => $1 });
+    } elsif (/^#\s+(.+)$/) {
+      $flush_paragraph->();
+      $paragraph_has_item=0;
+      push(@doc,{ type => "heading", level => 1, text => $1 });
+    } elsif (/^(\.)(\s*)(.+)$/) {
+      warn_item_spacing(\@warnings,$path,$line,$1,$2,\$paragraph_has_item);
+      $flush_paragraph->();
+      $pending_item="num";
+      push(@paragraph,$3);
+    } elsif(/^\s*(\*)(\s*)(.+)$/) {
+      warn_item_spacing(\@warnings,$path,$line,$1,$2,\$paragraph_has_item);
+      $flush_paragraph->();
+      $pending_item="bullet";
+      push(@paragraph,$3);
+    } elsif(/^(\))(\s*)(.+)$/) {
+      warn_item_spacing(\@warnings,$path,$line,$1,$2,\$paragraph_has_item);
+      $flush_paragraph->();
+      $pending_item="alpha";
+      push(@paragraph,$3);
+    } else {
+      push(@paragraph,$_);
+    };
+  };
+  $flush_paragraph->();
+  return(\@doc,\@warnings);
+}
 sub close_bullet {
   if ($in_bullet) {
     print "\\end{itemize}\n";
@@ -43,6 +181,51 @@ sub close_num {
     print "\\end{enumerate}\n";
     $in_num = 0;
   }
+}
+sub format_item {
+  my($node)=@_;
+  if ($node->{list} eq "num") {
+    close_alpha();
+    if (!$in_num) {
+      print "\\begin{enumerate}\n";
+      $in_num = 1;
+    }
+  } elsif ($node->{list} eq "bullet") {
+    if (!$in_bullet) {
+      print "\\begin{itemize}\n";
+      $in_bullet=1;
+    };
+  } elsif ($node->{list} eq "alpha") {
+    if (!$in_alpha) {
+      print "\\begin{enumerate}\n";
+      $in_alpha = 1;
+    }
+  }
+  print "\\item " . tex_escape($node->{text}) . "\n";
+}
+sub format_document {
+  my($doc)=@_;
+  for my $node (@$doc) {
+    if ($node->{type} eq "blank") {
+      print "\n";
+    } elsif ($node->{type} eq "close") {
+      close_num() if $node->{list} eq "num";
+      close_alpha() if $node->{list} eq "alpha";
+      close_bullet() if $node->{list} eq "bullet";
+    } elsif ($node->{type} eq "command" && $node->{name} eq "doublespacing") {
+      say '\doublespacing';
+    } elsif ($node->{type} eq "heading") {
+      close_num();
+      print "\\textbf{" . tex_escape($node->{text}) . "}\n";
+    } elsif ($node->{type} eq "item") {
+      format_item($node);
+    } elsif ($node->{type} eq "paragraph") {
+      print tex_escape($node->{text}) . "\n";
+    }
+  }
+}
+sub process_document {
+  return shift;
 }
 sub apply_watermark {
   unless ($final) {
@@ -76,18 +259,25 @@ sub print_preamble {
 #    \SetWatermarkScale{5.5}
 };
 sub main(@) {
-  my($preamble)=0;
+  my($preamble,$rewrite)=(0,0);
   for(keys @_){
-    last if($_[$_] eq '--');
-    ($_,$final)=(undef,1) if $_[$_] eq '--final';
+    if ($_[$_] eq '--') {
+      $_[$_]=undef;
+      last;
+    }
+    ($final,$_[$_])=(1,undef) if $_[$_] eq '--final';
+    ($rewrite,$_[$_])=(1,undef) if $_[$_] eq '--rewrite';
   };
   @_=grep{defined}@_;
   @_=glob("*.md") unless @_;
+  if ($rewrite) {
+    rewrite_file($_) for @_;
+    return;
+  }
   @_=map { path($_)->basename(".md") } @_;
   while(@_){
     my($path)=shift;
     my($if,$of,$lf)=map { "$path.$_" } qw(md tex pt.log);
-    open(STDIN,"<",$if);
     open(STDERR,"|-","tee",$lf);
     open(STDOUT,">",$of);
     unless($preamble++) {
@@ -95,60 +285,17 @@ sub main(@) {
       print_preamble();
     };
 
-    while (<STDIN>) {
-      chomp;
-      s/\r//g;
-      if (/^\s*$/) {
-        print "\n";
-      } elsif (/^\.\s*$/) {
-        close_num();
-      } elsif (/^\)\s*$/) {
-        close_alpha();
-      } elsif (/^\s*\*\s*$/) {
-        close_bullet();
-      } elsif (/^---+$/) {
-        say '\doublespacing';
-        #        close_num();
-        #        print "\\newpage\n";
-      } elsif (/^##\s+(.+)$/) {
-        close_num();
-        print "\\textbf{" . tex_escape($1) . "}\n";
-      } elsif (/^#\s+(.+)$/) {
-        close_num();
-        print "\\textbf{" . tex_escape($1) . "}\n";
-      } elsif (/^\.\s*(.+)$/) {
-        close_alpha();
-        if (!$in_num) {
-          print "\\begin{enumerate}\n";
-          $in_num = 1;
-        }
-        print "\\item " . tex_escape($1) . "\n";
-      } elsif(/^\s*\*\s*(.+)$/) {
-        if (!$in_bullet) {
-          print "\\begin{itemize}\n";
-          $in_bullet=1;
-        };
-        print "\\item " . tex_escape($1) . "\n";
-      } elsif(/^\)\s*(.+)$/) {
-        if (!$in_alpha) {
-          print "\\begin{enumerate}\n";
-          $in_alpha = 1;
-        }
-        print "\\item " . tex_escape($1) . "\n";
-      } else {
-        close_alpha();
-        print tex_escape($_) . "\n";
-      };
-    } continue {
-      if (eof) {
-        close_num();
-        print "\\end{document}\n";
+    my($doc,$warnings)=parse_document($if,path($if)->slurp_utf8);
+    say STDERR $_ for @$warnings;
+    $doc=process_document($doc);
+    format_document($doc);
+    close_num();
+    print "\\end{document}\n";
 
-        $in_num = 0;
-        $in_alpha = 0;
-        $preamble = 0;
-      }
-    }
+    $in_num = 0;
+    $in_alpha = 0;
+    $in_bullet = 0;
+    $preamble = 0;
   }
 };
 main(splice(@ARGV));
