@@ -1,0 +1,136 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use common::sense;
+use autodie;
+use Nobody::Util;
+use PgDb;
+our(@VERSION) = qw( 0 1 0 );
+
+sub html;
+sub write_html;
+sub render_table;
+sub td;
+sub fmt;
+sub query_rows;
+
+my($out)=@ARGV ? shift(@ARGV) : "html/pg.html";
+write_html($out,
+  {
+    title => "securities",
+    cols  => [qw(key name)],
+    rows  => query_rows(q{
+      select key, name
+      from sec
+      order by key
+    }),
+  },
+  {
+    title => "positions",
+    cols  => [qw(qtr acct tick cat nshares sharep value basis unreal)],
+    rows  => query_rows(q{
+      select qtr, acct, tick, cat, nshares, sharep, value, basis, unreal
+      from inv
+      order by qtr, acct, tick
+    }),
+  },
+  {
+    title => "prices",
+    cols  => [qw(sym date qtr price source)],
+    rows  => query_rows(q{
+      select sym, date, qtr, price, source
+      from price
+      order by sym, date nulls first, qtr, price, source
+    }),
+  },
+  {
+    title => "transactions",
+    cols  => [qw(qtr acct date kind sym units uprice rate total)],
+    rows  => query_rows(q{
+      select qtr, acct, date::date as date, kind, sym, units, uprice, rate, total
+      from xact
+      order by date, qtr, acct, sym, kind, total
+    }),
+  },
+);
+
+sub query_rows {
+  my($sql)=@_;
+  return PgDb->hash_fetch($sql);
+}
+
+sub write_html {
+  my($file,@table)=@_;
+  my($title)=path($file)->basename(".html");
+  my($body)="".join("",map { render_table($_) } @table);
+  my($text)=qq{<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>@{[html($title)]}</title>
+  <style>
+    body { font-family: sans-serif; margin: 1rem; color: #111; }
+    h1 { margin: 0 0 1rem; }
+    h2 { margin: 1.5rem 0 .5rem; font-size: 1rem; }
+    table { border-collapse: collapse; width: 100%; margin: 0 0 1.5rem; }
+    th, td { border: 1px solid #ccc; padding: 3px 5px; vertical-align: top; }
+    th { position: sticky; top: 0; background: #eef; text-align: left; }
+    tbody tr:nth-child(even) { background: #f8fbff; }
+    td[n] { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    td[neg] { color: #900; }
+    td.wrap { min-width: 24rem; }
+  </style>
+</head>
+<body>
+  <h1>@{[html($title)]}</h1>
+$body
+</body>
+</html>
+};
+  path($file)->touchpath->spew($text);
+  say STDERR "$file";
+}
+
+sub render_table {
+  my($table)=@_;
+  my($rows)=$table->{rows} // [];
+  my(@cols)=@{$table->{cols} // (@$rows ? [keys %{$rows->[0]}] : [])};
+  my($out)="<h2>".html($table->{title})."</h2>\n";
+  $out.="<table>\n<thead><tr>";
+  $out.=join("",map { "<th>".html($_)."</th>" } @cols);
+  $out.="</tr></thead>\n<tbody>\n";
+  for my $row(@$rows){
+    $out.="<tr>".join("",map { td($_,$row->{$_}) } @cols)."</tr>\n";
+  };
+  $out.="</tbody>\n</table>\n";
+  return $out;
+}
+
+sub td {
+  my($col,$val)=@_;
+  $val=fmt($col,$val);
+  my($attr)=($col =~ /(?:shares|sharep|value|basis|unreal|units|uprice|rate|total)\z/) ? ' n=""' : '';
+  my($neg)=($val =~ /^-/) ? ' neg=""' : '';
+  my($wrap)=($col eq 'descr' || $col eq 'name') ? ' class="wrap"' : '';
+  return "<td$attr$neg$wrap>".html($val)."</td>";
+}
+
+sub fmt {
+  my($col,$val)=@_;
+  return "" unless defined $val;
+  return sprintf("%.2f",$val) if $col =~ /(?:value|basis|unreal|total)\z/;
+  return sprintf("%.4f",$val) if $col =~ /(?:shares|units)\z/;
+  return sprintf("%.6g",$val) if $col =~ /(?:sharep|uprice|rate)\z/;
+  return "$val";
+}
+
+sub html {
+  local($_)=shift//'';
+  s/&/&amp;/g;
+  s/</&lt;/g;
+  s/>/&gt;/g;
+  return $_;
+}

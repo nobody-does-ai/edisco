@@ -237,13 +237,20 @@ sub statement_file_for {
   return undef;
 }
 
+sub statement_key_for {
+  my($file)=@_;
+  my($key)=path($file)->basename(".tsv");
+  $key =~ s/-\d{3}\z//;
+  return $key;
+}
+
 sub main {
   my(%doc);
   my(@files) = @ARGV ? @ARGV : glob("tsv/*.tsv");
   for my $file(sort @files){
     next unless -s $file;
     my($p)=path($file);
-    my($key)=($file=~m{(\d\d\d\d-Q\d)})[0];
+    my($key)=statement_key_for($file);
     next unless defined $key;
     my($tsv)=eval { TsvFile->new($p) };
     next unless $tsv;

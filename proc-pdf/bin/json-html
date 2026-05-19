@@ -18,7 +18,7 @@ sub display_val;
 sub keep_row;
 my(@ivest_cols,@xact_cols);
 my($NimCrut)='1603387';
-@ARGV=glob("json/202[0-9]-Q[0-9]*.json") unless @ARGV;
+@ARGV=grep { !m{/(?:categories|securities)[.]json\z} } glob("json/*.json") unless @ARGV;
 main(@ARGV);
 exit(0);
 sub main {
@@ -50,9 +50,6 @@ sub main {
     push(@nimcrut,$ivest);
     push(@nimcrut,$xact);
   }
-  my(@ivest);
-  $nimcrut[0]{ivest}{rows}=\@ivest;
-
   write_html("nimcrut.html", \@nimcrut);
 }
 

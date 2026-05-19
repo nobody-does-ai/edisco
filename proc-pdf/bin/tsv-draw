@@ -5,6 +5,7 @@ eval 'exec perl -x -wS $0 ${1+"$@"}'
 $|++;
 use common::sense;
 use autodie;
+use Carp::Always;
 use Nobody::Util;
 use TsvUtil;
 use TsvFile;
@@ -12,6 +13,7 @@ use TsvGroup;
 use GD ;
 use GD::Image;
 use Getopt::Long qw(GetOptionsFromArray);
+use FindBin qw($Bin);
 use Scalar::Util qw(blessed);
 use common::sense;
 use GDUtil;
@@ -74,7 +76,7 @@ sub tsv_sample_text {
 
 sub font_files {
   my($dir)=@_;
-  $dir //= "fon";
+  $dir //= path($Bin)->parent->child("fon");
   my(%seen,@font);
   for(glob("$dir/*")) {
     next unless length && -r $_;
@@ -164,6 +166,7 @@ sub draw_tsv_centered {
   my($tsv,%opt)=@_;
   $tsv=tsv($tsv);
   my($rect)=$tsv->rect;
+  die "!$rect" unless $rect;;
   my($img)=GD::Image->new(max(1,int($rect->x2+0.5)),max(1,int($rect->y2+0.5)),1);
   my($bg)=$img->colorAllocate(@{$opt{background} // [255,255,255]});
   $img->filledRectangle(0,0,$img->width,$img->height,$bg);

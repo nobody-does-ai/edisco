@@ -12,6 +12,7 @@ use TsvGroup;
 use GD ;
 use GD::Image;
 use Getopt::Long qw(GetOptionsFromArray);
+use FindBin qw($Bin);
 use Scalar::Util qw(blessed);
 use common::sense;
 use GDUtil;
@@ -74,7 +75,7 @@ sub tsv_sample_text {
 
 sub font_files {
   my($dir)=@_;
-  $dir //= "fon";
+  $dir //= path($Bin)->parent->child("fon");
   my(%seen,@font);
   for(glob("$dir/*")) {
     next unless length && -r $_;
@@ -186,6 +187,12 @@ sub out_path {
 sub main {
   my(@arg)=@_;
   my($out,$debug,$font_dir);
+  GetOptionsFromArray(
+    \@arg,
+    'o=s'=>\$out,
+    'font-dir=s'=>\$font_dir,
+    'debug-boxes!'=>\$debug,
+  ) or die "usage: tsv-draw [-o output.png] [--font-dir fon] [--debug-boxes] file.tsv ...\n";
   @arg=glob("tsv/*.tsv") unless @arg;
   die "-o requires exactly one input\n" if defined($out) && @arg!=1;
   for my $file(@arg) {
@@ -198,13 +205,3 @@ sub main {
   };
 }
 main(@ARGV) unless caller;
-BEGIN {
-  use Getopt::WonderBra;
-  our(%opt,%arg);
-  GetOptionsFromArray(
-    \@arg,
-    'o=s'=>\$out,
-    'font-dir=s'=>\$font_dir,
-    'debug-boxes!'=>\$debug,
-  ) or die "usage: tsv-draw [-o output.png] [--font-dir fon] [--debug-boxes] file.tsv ...\n";
-};

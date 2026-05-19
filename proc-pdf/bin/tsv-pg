@@ -14,22 +14,148 @@ use TsvUtil qw(group_find vert_sort words_merge rows_find group_text);
 use TsvFile;
 use TsvDoc;
 use PgDb;
+use Time::Piece;
 our(@VERSION) = qw( 0 1 0 );
 my(@sec_cols,@inv_cols,@xdb_cols);
+our(%sec,@price);
+my(%fix)=(
+  "06/31/2024" => "05/31/2024",
+);
+
+sub fix {
+  return undef unless defined $_[0];
+  return $fix{$_[0]} // $_[0];
+}
+
+sub sql_quote {
+  return PgDb::dbh->quote($_[0]);
+}
+
+sub ensure_financial_schema {
+  PgDb->execute(q{
+    alter table xact add column if not exists xact integer
+  });
+  PgDb->execute(q{
+    update xact
+    set xact = s.xact
+    from (
+      select ctid, row_number() over (order by date, qtr, acct, descr, ctid) as xact
+      from xact
+    ) s
+    where xact.ctid = s.ctid
+      and xact.xact is null
+  });
+  PgDb->execute(q{
+    alter table xact drop constraint if exists xact_pkey
+  });
+  PgDb->execute(q{
+    alter table xact add constraint xact_pkey primary key (xact)
+  });
+  PgDb->execute(q{
+    create table if not exists price (
+      qtr text,
+      sym text,
+      date date,
+      price double precision,
+      source text
+    )
+  });
+  PgDb->execute(q{
+    create unique index if not exists sec_key_uq on sec(key)
+  });
+  PgDb->execute(q{
+    drop index if exists price_uq
+  });
+  PgDb->execute(q{
+    create table if not exists income (
+      income integer,
+      xact integer,
+      qtr text,
+      acct integer,
+      date date,
+      sym text,
+      kind text,
+      amount double precision
+    )
+  });
+  PgDb->execute(q{
+    create unique index if not exists income_income_uq on income(income)
+  });
+  PgDb->execute(q{
+    create index if not exists income_xact_idx on income(xact)
+  });
+}
+
+sub upsert_secs {
+  my(@rows)=@_;
+  for my $row(@rows){
+    next unless defined $row->{key} && length $row->{key};
+    my($key)=sql_quote($row->{key});
+    my($name)=defined($row->{name}) ? sql_quote($row->{name}) : "null";
+    PgDb->execute(qq{
+      insert into sec(key,name) values ($key,$name)
+      on conflict (key) do update
+        set name = coalesce(excluded.name, sec.name)
+    });
+  };
+}
+
+sub unique_rows {
+  my(@rows)=@_;
+  my(%seen,@out);
+  for my $row(@rows){
+    my($key)=join("\t",map { defined($row->{$_}) ? $row->{$_} : "\\N" } sort keys %$row);
+    next if $seen{$key}++;
+    push(@out,$row);
+  };
+  return @out;
+}
+
+sub load_income {
+  PgDb->execute("truncate table income");
+  my($rows)=PgDb->hash_fetch(q{
+    select xact, qtr, acct, date::date as date, sym, kind, total as amount
+    from xact
+    where kind like 'income_%'
+    order by date, xact
+  });
+  my($income)=1;
+  for my $row(@$rows){
+    $row->{income}=$income++;
+  };
+  PgDb->copy_bulk("income", [qw(income xact qtr acct date sym kind amount)], $rows);
+  say STDERR join("\t","income:",0+@$rows);
+}
 
 sub is_num { ($_[0]//'') =~ m{^-?(?:[\d,]+(?:\.\d+)?|\.\d+)$} }
 sub clean_num { 
   local($_)=shift;
   $_=$_->text if ref $_;
+  $_=fix($_);
   if(defined) {
-    s{[.]}{} if m{[.].*[.]};
+    s{\s+}{}g;
     s{S}{5}g; 
     s/[\$,]//g;
+    my($first)=index($_,'.');
+    if($first >= 0 && $first != rindex($_,'.')){
+      my($last)=rindex($_,'.');
+      my($int)=substr($_,0,$last);
+      my($frac)=substr($_,$last);
+      $int =~ s/[.]//g;
+      $_=$int.$frac;
+    };
   };
   $_
 }
 sub norm_space { my $s=shift//return ''; $s=~s/\s+/ /g; $s=~s/^\s+|\s+$//g; $s }
 sub fmt_money { sprintf('%.2f', $_[0]) }
+sub valid_date {
+  my($date)=@_;
+  return 0 unless defined $date && $date =~ m{^\d{1,2}/\d{2}/\d{4}$};
+  my($want)=sprintf("%02d/%02d/%04d",split(m{/},$date));
+  my($got)=eval { Time::Piece->strptime($date,"%m/%d/%Y")->strftime("%m/%d/%Y") };
+  return defined($got) && $got eq $want;
+}
 sub title_key {
   my($s)=@_;
   return undef unless defined $s;
@@ -65,11 +191,12 @@ sub xact_counterparty {
 }
 sub parse_trade_security {
   my($desc)=@_;
-  return unless $desc =~ /^(Purchase|Sale)\s+([\d,]+(?:\.\d+)?|\.\d+)\s+Units\s+of\s+(.+?)\s+\@\s+\$?([\d,]+(?:\.\d+)?|\.\d+)$/i;
+  return unless $desc =~ /^(Purchase|Sale)\s+([\d,]+(?:\.\d+)?|\.\d+)\s+(Units|Shares)\s+of\s+(.+?)\s+\@\s+\$?([\d,]+(?:\.\d+)?|\.\d+)$/i;
   return (
     units  => clean_num($2),
-    name   => norm_space($3),
-    uprice => clean_num($4),
+    units_kind => lc($3),
+    name   => norm_space($4),
+    uprice => clean_num($5),
   );
 }
 sub parse_dividend_security {
@@ -122,6 +249,12 @@ sub infer_dividend_amount {
   return $want if $got >= 1000 && abs(($got/1000) - $want) < 0.02;
   return $amount;
 }
+sub infer_reinvested_amount {
+  my($desc,$amount)=@_;
+  return $amount unless defined $desc;
+  return $amount unless $desc =~ /\bReinvested\s+\$?([\d,]+(?:\.\d+)?)\b/i;
+  return clean_num($1);
+}
 sub infer_trade_amount {
   my($desc,%t)=@_;
   return undef unless defined $t{units} && defined $t{uprice};
@@ -157,10 +290,13 @@ sub reparse_xact {
     $x->{total}=infer_dividend_amount($desc,$x->{total});
   } elsif(my(%t)=parse_income_security($desc)){
     %{$x}=(%{$x},%t);
+    $x->{total}=infer_reinvested_amount($desc,$x->{total});
   };
   $x->{kind}=xact_kind($desc);
   $x->{cparty}=xact_counterparty($desc);
   $x->{sym}=title_key($x->{name}) if defined $x->{name};
+  $x->{sym}//='OTHER';
+  $sec{$x->{sym}}=$x->{name} if defined $x->{name} && $x->{sym} ne 'OTHER';
   return $x;
 }
 sub is_header_noise {
@@ -186,6 +322,8 @@ our($sect);
 INIT {
   $sect{TRANSACTIONS}={name=>'xact', rows=>\@xact};
   $sect{INVESTMENTS}={name=>'ivst', rows=>\@ivst};
+  $sect{Number}=$sect{INVESTMENTS};
+  $sect{Date}=$sect{TRANSACTIONS};
   local(@_)=( 'Total Value',  qw{ Program  none  INSURED  Page  } );
   for(@_) {
     $sect{$_}={name=>$_, []};
@@ -219,11 +357,16 @@ sub parse_xact {
 #          eex("noise: $_");
       next;
     }elsif(m{^\d{1,2}/\d{2}/\d{4}$}){
+      my($date)=fix($_);
+      unless(valid_date($date)){
+        say STDERR __FILE__.":".__LINE__.": skip invalid date $_";
+        next;
+      };
 #          eex($desc_x);
       $desc_x=min($desc_x,$row->[1]->x1);
 #          eex($desc_x);
       my(%x)=(
-        date  => $_,
+        date  => $date,
         descr => $row->[1]->text,
         reported_amount => clean_num($row->[2]),
         total => clean_num($row->[2]),
@@ -237,13 +380,28 @@ sub parse_xact {
       my($x)=reparse_xact(\%x);
 #    #          eex($x);
       push(@xacts,$x);
+      push(@price,{
+        qtr=>$x->{qtr},
+        sym=>$x->{sym},
+        date=>$x->{date},
+        price=>$x->{uprice},
+        source=>'xact',
+      }) if defined $x->{uprice};
     } else {
 #          eex("skip: $_");
       next;
     };
   };
+  my($xact_id)=1;
+  for my $x(@xacts){
+    $x->{xact}=$xact_id++;
+  };
   PgDb->copy_bulk("xact", [@xdb_cols], [@xacts]);
-  say STDERR "xact:\t".scalar(@xacts);
+  upsert_secs(map { { key=>$_, name=>$sec{$_} } } sort keys %sec);
+  @price=unique_rows(@price);
+  PgDb->copy_bulk("price", [qw(qtr sym date price source)], \@price);
+  load_income();
+  say STDERR join("\t","xact:",0+@xacts,"sec:",0+keys(%sec),"price:",0+@price);
 };
 
 
@@ -272,19 +430,25 @@ sub ivst {
   say scalar(@_), " ivst";
 };
 sub parse;
-sub main {
+sub legacy_main {
   my(%doc);
   my(@files) = glob("tsv/*.tsv");
+  ensure_financial_schema();
+  %sec=();
+  @price=();
   PgDb->execute("truncate table inv");
-  PgDb->execute("truncate table sec");
   PgDb->execute("truncate table xact");
+  PgDb->execute("truncate table acct");
+  PgDb->execute("truncate table price");
+  PgDb->execute("truncate table income");
   @files=sort(@files);
   my(%file);
   for my $file(@files){
     next unless -s $file;
     my($p)=path($file);
-    my($key,$page)=($file=~m{/(\d\d\d\d-Q\d).*(\d\d\d)[.]});
-    die pp($p) unless defined $key;
+    my($key)=statement_key_for($file);
+    my($page)=($p->basename(".tsv") =~ m{-(\d{3})\z});
+    die pp($p) unless defined $key && defined $page;
     $file{$key}{'P'.$page}=$p;
   };
   my(@word);
@@ -302,8 +466,13 @@ sub main {
       for my $row(@row){
         $row->[0]->{key}=$key;
         $row->[0]->{page}=$page;
-        my($text)=map { split } $row->[0]->text;
-        $sect=$sect{$text}//$sect;
+        my($cell0)=$row->[0]->text//'';
+        my($text)=split(/\s+/,$cell0);
+        if($cell0 =~ m{^\d{1,2}/\d{2}/\d{4}\z}){
+          $sect=$sect{TRANSACTIONS};
+        } else {
+          $sect=$sect{$text}//$sect;
+        };
         push(@{$sect->{rows}},$row);
       };
     }
@@ -360,22 +529,112 @@ sub main {
 #      PgDb->copy_bulk("inv",  [@inv_cols], [@ivst]);
 #      PgDb->copy_bulk("xact", [@xdb_cols], [@xact]);
 #    }
-main;
+sub statement_key_for {
+  my($file)=@_;
+  my($key)=path($file)->basename(".tsv");
+  $key =~ s/-\d{3}\z//;
+  return $key;
+}
+
+sub load_raw_tsv {
+  my(@files)=@_ ? @_ : glob("tsv/*.tsv");
+  @files=sort grep { -s $_ } @files;
+
+  my(%doc_file,%doc_pages);
+  for my $file(@files){
+    my($key)=statement_key_for($file);
+    $doc_file{$key} ||= "src/$key.pdf";
+    $doc_file{$key} = $file unless -e $doc_file{$key};
+    $doc_pages{$key}++;
+  };
+
+  PgDb->execute("truncate table tsv");
+  PgDb->execute("truncate table tsv_tmp");
+  PgDb->execute("delete from doc");
+
+  my(%doc_id);
+  my(@docs);
+  my($next_doc)=1;
+  for my $key(sort keys %doc_pages){
+    my($doc)=$next_doc++;
+    $doc_id{$key}=$doc;
+    push(@docs,{
+      doc=>$doc,
+      file=>$doc_file{$key},
+      pages=>$doc_pages{$key},
+    });
+  };
+  PgDb->copy_bulk("doc", [qw(doc file pages)], \@docs);
+
+  my(@cols)=qw(
+    doc level page_num block_num par_num line_num word_num
+    left_px top_px width_px height_px conf text reject
+  );
+  my(@rows);
+  my($tsv_id)=1;
+  for my $file(@files){
+    my($key)=statement_key_for($file);
+    my($doc)=$doc_id{$key} // die "no doc id for $key";
+    open(my $fh,"<",$file);
+    my($head)=<$fh>;
+    while(my $line=<$fh>){
+      chomp $line;
+      my(@f)=split(/\t/,$line,12);
+      next unless @f >= 11;
+      my($text)=@f > 11 ? $f[11] : "";
+      push(@rows,{
+        tsv=>$tsv_id++,
+        doc=>$doc,
+        level=>$f[0],
+        page_num=>$f[1],
+        block_num=>$f[2],
+        par_num=>$f[3],
+        line_num=>$f[4],
+        word_num=>$f[5],
+        left_px=>$f[6],
+        top_px=>$f[7],
+        width_px=>$f[8],
+        height_px=>$f[9],
+        conf=>$f[10],
+        text=>$text,
+        reject=>0,
+      });
+      if(@rows >= 5000){
+        PgDb->copy_bulk("tsv", [qw(tsv) => @cols], \@rows);
+        @rows=();
+      };
+    };
+  };
+  PgDb->copy_bulk("tsv", [qw(tsv) => @cols], \@rows);
+  say STDERR join("\t","doc",scalar(keys %doc_id),"tsv",$tsv_id-1);
+}
+
+sub main {
+  if(@_ && $_[0] eq "--raw"){
+    shift;
+    return load_raw_tsv(@_);
+  };
+  init_financial();
+  return legacy_main(@_);
+}
+
+main(@ARGV);
 my(%acct,%cat);
 BEGIN {
   $SIG{__WARN__}=sub { $DB::single=1; warn @_; };
   $SIG{__DIE__}=sub { $DB::single=1; die @_; };
 };
-INIT {
+sub init_financial {
   %acct;
-  @sec_cols = qw(sym name);
+  @sec_cols = qw(key name);
   @inv_cols = qw(
     qtr   acct  cat
-    sym   nshares sharep
+    tick  nshares sharep
     value basis  unreal
+    key
   );
   @xdb_cols = qw(
-    qtr   acct  date
+    xact  qtr   acct  date
     kind  cparty sym
     units uprice rate
     total descr
@@ -385,14 +644,85 @@ INIT {
   for(keys %cat) {
     $cat{$cat{$_}{descr}}=$cat{$_};
   };
-  eex(\%cat);
 };
 sub parse_ivst {
   my($account);
   local(*_)=[@ivst];
-  for(@_){
-    eex(@$_);
+  for my $row(@_){
+    my(@w)=@$row;
+    next unless @w;
+    my($qtr)=$w[0]->{key};
+    my($text)=norm_space(join(" ",map { $_->text//'' } @w));
+    next unless length $text;
+    next if is_header_noise($text);
+    if(is_account($text)){
+      my(@tok)=split(/\s+/,$text);
+      $account=$tok[0];
+      $acct{$account}=join(" ",@tok[1..$#tok]);
+      next;
+    };
+    if(defined($account) && $text =~ /^Total\s+For\b/i){
+      $account=undef;
+      next;
+    };
+    if(($cat{$text} || $cat{norm_space($text)}) && @ivsts){
+      $ivsts[-1]{cat}=($cat{$text} || $cat{norm_space($text)})->{cat};
+      next;
+    };
+
+    my(@nums);
+    while(@w && is_num($w[-1]->text)){
+      unshift @nums, clean_num((pop @w)->text);
+    };
+    next unless @nums >= 3;
+    my($desc)=norm_space(join(" ",map { $_->text//'' } @w));
+    next unless $desc =~ /\w/;
+    next if $desc =~ /^Total\b/i;
+
+    my($num,$sprice,$total,$basis,$unreal);
+    if    (@nums==5){ ($num,$sprice,$total,$basis,$unreal)=@nums }
+    elsif (@nums==4){ ($sprice,$total,$basis,$unreal)=@nums }
+    elsif (@nums==3){
+      if(($nums[1]+0) > 0 && ($nums[1]+0) < 200 && ($nums[2]+0) > ($nums[1]+0) * 10){
+        ($num,$sprice,$total)=@nums;
+      } else {
+        ($total,$basis,$unreal)=@nums;
+      };
+    };
+
+    my($key)=title_key($desc) // 'OTHER';
+    my(%h)=(
+      qtr  => $qtr,
+      acct => $account,
+      cat  => undef,
+      tick => $key,
+      key  => $key,
+    );
+    $h{nshares} = $num    if defined $num;
+    $h{sharep}  = $sprice if defined $sprice;
+    $h{value}   = $total  if defined $total;
+    $h{basis}   = $basis  if defined $basis;
+    $h{unreal}  = $unreal if defined $unreal;
+    push(@ivsts,\%h);
+    $sec{$key}=$desc;
+    push(@price,{
+      qtr=>$qtr,
+      sym=>$key,
+      date=>undef,
+      price=>$sprice,
+      source=>'position',
+    }) if defined $sprice;
   };
+  my(@secs)=map { { key=>$_, name=>$sec{$_} } } sort keys %sec;
+  upsert_secs(@secs);
+  PgDb->copy_bulk("inv", [@inv_cols], [@ivsts]);
+  for my $k (keys %acct) {
+    my($a,$n)=($k,$acct{$k});
+    $a =~ s/'/''/g;
+    $n =~ s/'/''/g;
+    PgDb->execute("INSERT INTO acct (acct, name) VALUES ('$a', '$n')");
+  };
+  say STDERR join("\t","inv:",0+@ivsts,"acct:",0+keys(%acct));
 };
 #        local($_)=shift;
 #        die "undef ".pp(@_) unless defined;
