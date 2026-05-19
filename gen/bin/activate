@@ -3,16 +3,44 @@
 eval 'exec perl -x -wS $0 ${1+"$@"}'
   if 0;
 $|++;
-use common::sense;
-use autodie;
-use Nobody::Util;
-use Nobody::PP;
+use strict;
+use warnings;
+use Cwd qw(abs_path getcwd);
 use Env qw( @PATH @PERL5LIB );
+use File::Spec;
 our(@VERSION) = qw( 0 1 0 );
 
-my($pwd)=path(".")->realpath;
-unshift(@PATH, $pwd->child("bin"));
-unshift(@PERL5LIB, $pwd->child("lib"));
+sub find_dot {
+  my($name)=@_;
+  my $dir=abs_path(getcwd());
+  while (1) {
+    my $file=File::Spec->catfile($dir,$name);
+    return $file if -e $file;
+    my $parent=abs_path(File::Spec->catdir($dir,File::Spec->updir));
+    last if !defined($parent) || $parent eq $dir;
+    $dir=$parent;
+  }
+  die "$name not found above " . getcwd() . "\n";
+}
+sub dot_libs {
+  my($file)=@_;
+  my(undef,$dir)=File::Spec->splitpath($file);
+  return (abs_path($file)) if -l $file || -d $file;
+  open(my $fh,"<",$file);
+  my @lib;
+  while (defined(my $line=<$fh>)) {
+    chomp $line;
+    $line =~ s/\r$//;
+    $line =~ s/^\s+|\s+$//g;
+    next if $line eq "" || $line =~ /^#/;
+    push(@lib,File::Spec->file_name_is_absolute($line) ? $line : File::Spec->catdir($dir,$line));
+  }
+  return @lib;
+}
+
+my($pwd)=abs_path(getcwd());
+unshift(@PATH, File::Spec->catdir($pwd,"bin"));
+unshift(@PERL5LIB, dot_libs(find_dot(".perl-lib")));
 #    open(STDLOG,">>","activate.trace");
 #    $^F=fileno(STDLOG)+1;
 #    open(STDLOG,">>","activate.trace");

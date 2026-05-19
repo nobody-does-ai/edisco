@@ -215,6 +215,20 @@ sub format_list
   }
   my $tmp = "@_";
   if ($comment || (@_ > $indent_lim && (length($tmp) > $LINEWIDTH || $tmp =~ /\n/))) {
+    if (!$comment && @_ && !grep { /\n/ || length($_) > $LINEWIDTH } @_) {
+      my(@line,$line);
+      for my $elem (@_) {
+        my $next = defined($line) ? "$line, $elem" : $elem;
+        if (defined($line) && length($next) > $LINEWIDTH) {
+          push(@line,$line);
+          $line = $elem;
+        } else {
+          $line = $next;
+        }
+      }
+      push(@line,$line) if defined $line;
+      return "\n" . join("\n", map { "$INDENT$_," } @line) . "\n";
+    }
     my @elem = @_;
     for (@elem) { s/^/$INDENT/gm; }
     return "\n" . ($comment ? "$INDENT# $comment\n" : "") .

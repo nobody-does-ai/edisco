@@ -2,8 +2,8 @@ package PleaTex::Node;
 use Nobody::Util;
 
 sub new {
-  my ($class, %args) = @_;
-  bless \%args, $class;
+  my ($class, $self) = class(shift);
+  bless { %$self, @_ }, $class;
 }
 
 package PleaTex::Node::Blank;

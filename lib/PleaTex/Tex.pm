@@ -88,6 +88,7 @@ sub render_item {
   my ($self, $node) = @_;
   $self->_app("\\item " . $self->tex_escape($node->text) . "\n");
   $self->render_list($node->list) if $node->list;
+  $self->_render_node($_) for @{$node->blocks};
 }
 
 sub render_command {

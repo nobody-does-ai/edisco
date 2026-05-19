@@ -13,6 +13,37 @@ sub doc      { $_[0]{doc}      }
 sub warnings { @{$_[0]{warnings}} }
 sub src      { $_[0]{src}      }
 
+sub _include_path {
+  my ($base, $name) = @_;
+  my @candidates = (
+    path($name),
+    path($base->parent, $name),
+    path("../src", $name),
+    path("src", $name),
+  );
+  for my $candidate (@candidates) {
+    return $candidate if $candidate->exists;
+  }
+  die "$base: include not found: $name\n";
+}
+
+sub _slurp_with_includes {
+  my ($self, $src, $seen) = @_;
+  $seen ||= {};
+  $src = path($src);
+  my $key = $src->absolute->stringify;
+  die "$src: recursive include\n" if $seen->{$key}++;
+  my @out;
+  for my $line (split(/\n/, $src->slurp_utf8, -1)) {
+    if ($line =~ /^\s*\@include\s+(\S+)\s*$/) {
+      push @out, $self->_slurp_with_includes(_include_path($src, $1), { %$seen });
+      next;
+    }
+    push @out, $line;
+  }
+  return join("\n", @out);
+}
+
 # ---------------------------------------------------------------------------
 # List type hierarchy — nested list must be strictly deeper than parent
 # ---------------------------------------------------------------------------
@@ -165,7 +196,7 @@ sub _parse_quote {
 
 sub _parse {
   my ($self) = @_;
-  my @lines = map { s/\r$//r } split(/\n/, $self->{src}->slurp_utf8);
+  my @lines = map { s/\r$//r } split(/\n/, $self->_slurp_with_includes($self->{src}));
   $self->{doc} = $self->_parse_doc(\@lines);
 }
 

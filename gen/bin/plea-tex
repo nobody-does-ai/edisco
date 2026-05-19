@@ -92,6 +92,35 @@ sub rewrite_file {
   }
   return $changes;
 }
+sub include_path {
+  my($base,$name)=@_;
+  my @candidates=(
+    path($name),
+    path($base->parent,$name),
+    path("../src",$name),
+    path("src",$name),
+  );
+  for my $candidate (@candidates) {
+    return $candidate if $candidate->exists;
+  }
+  die "$base: include not found: $name\n";
+}
+sub slurp_with_includes {
+  my($src,$seen)=@_;
+  $src=path($src);
+  $seen ||= {};
+  my $key=$src->absolute->stringify;
+  die "$src: recursive include\n" if $seen->{$key}++;
+  my @out;
+  for my $line (split(/\n/,$src->slurp_utf8,-1)) {
+    if ($line =~ /^\s*\@include\s+(\S+)\s*$/) {
+      push(@out,slurp_with_includes(include_path($src,$1),{ %$seen }));
+    } else {
+      push(@out,$line);
+    }
+  }
+  return join("\n",@out);
+}
 sub parse_document {
   my($path,$text)=@_;
   my(@doc,@warnings,@paragraph);
@@ -285,7 +314,7 @@ sub main(@) {
       print_preamble();
     };
 
-    my($doc,$warnings)=parse_document($if,path($if)->slurp_utf8);
+    my($doc,$warnings)=parse_document($if,slurp_with_includes($if));
     say STDERR $_ for @$warnings;
     $doc=process_document($doc);
     format_document($doc);

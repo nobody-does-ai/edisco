@@ -1,6 +1,7 @@
 MAKEFLAGS:= $(MAKEFLAGS) -rR
 
 src:=$(wildcard src/*.md)
+inc:=$(wildcard src/captions/*.md)
 mds:=$(patsubst src/%,bld/%,$(src))
 tex:=$(mds:.md=.tex)
 pdf:=$(tex:.tex=.pdf)
@@ -24,7 +25,7 @@ $(dst): dst/%.pdf: bld/%.pdf $(if $(wildcard dst),,dst)
 dst bld:
 	$(if $(wildcard $@),,mkdir -p $@)
 
-$(mds): bld/%: src/%  $(if $(wildcard bld),,bld)
+$(mds): bld/%: src/% $(inc) $(if $(wildcard bld),,bld)
 	cp $< $@
 
 run-bld: $(mds)

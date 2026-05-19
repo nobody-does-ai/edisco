@@ -216,7 +216,10 @@ sub nonblock(*;$) {
 # ---------------------------------------------------------------------------
 
 sub class($) {
-  return ref || $_ || 'undef' for shift;
+  my ($thing) = @_;
+  my $class = ref($thing) || $thing || 'undef';
+  return $class unless wantarray;
+  return ($class, ref($thing) && reftype($thing) eq "HASH" ? { %$thing } : {});
 }
 
 sub refcount {
@@ -534,7 +537,10 @@ Sets C<O_NONBLOCK> on C<$fh>.
 =item class( $thing )
 
 Returns C<ref($thing)> if it is a reference, C<$thing> itself if it is a
-plain string (class name), or C<'undef'> if it is undefined.
+plain string (class name), or C<'undef'> if it is undefined. In list context,
+returns the class name followed by a shallow hash clone for hash-backed
+objects, suitable for constructors that accept either a class or a same-type
+object.
 
 =item safe_isa( $obj, $class )
 
