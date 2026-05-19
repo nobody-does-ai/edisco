@@ -13,9 +13,9 @@ my(%word);
 our($s,$c);
 sub new {
   local($c,@_,$s)=@_;
-  ($s,$c)=({%$c},ref$c) if ref $c;
-  bless($self,$class);
-  $self;
+  ($s,$c)=ref($c)?({%$c},ref$c):($c,{});
+  bless($s,$c);
+  $s;
 };
 sub TO_JSON {
   return { class=>ref($_[0]), map { $_=>$_[0]->$_() } $_[0]->keys };

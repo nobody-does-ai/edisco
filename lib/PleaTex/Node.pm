@@ -13,6 +13,11 @@ package PleaTex::Node::Paragraph;
 our @ISA = ('PleaTex::Node');
 sub text { $_[0]{text} }
 
+package PleaTex::Node::List;
+our @ISA = ('PleaTex::Node');
+sub type  { $_[0]{type}  }
+sub items { $_[0]{items} }
+
 package PleaTex::Node::Item;
 our @ISA = ('PleaTex::Node');
 sub text { $_[0]{text} }
@@ -26,10 +31,6 @@ sub level { $_[0]{level} }
 package PleaTex::Node::Blockquote;
 our @ISA = ('PleaTex::Node');
 sub text { $_[0]{text} }
-
-package PleaTex::Node::Close;
-our @ISA = ('PleaTex::Node');
-sub list { $_[0]{list} }
 
 package PleaTex::Node::Command;
 our @ISA = ('PleaTex::Node');

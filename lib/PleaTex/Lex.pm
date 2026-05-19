@@ -13,6 +13,153 @@ sub doc      { $_[0]{doc}      }
 sub warnings { @{$_[0]{warnings}} }
 sub src      { $_[0]{src}      }
 
+# ---------------------------------------------------------------------------
+# List type hierarchy — nested list must be strictly deeper than parent
+# ---------------------------------------------------------------------------
+
+my %DEPTH = (num => 1, alpha => 2, bullet => 3);
+
+# ---------------------------------------------------------------------------
+# Line classification
+# ---------------------------------------------------------------------------
+
+sub _classify {
+  local ($_) = $_[0];
+  return "blank"        if /^\s*$/;
+  return "close_num"    if /^\.\s*$/;
+  return "close_alpha"  if /^\)\s*$/;
+  return "close_bullet" if /^\s*\*\s*$/;
+  return "num"          if /^\.\s+\S/;
+  return "alpha"        if /^\)\s+\S/;
+  return "bullet"       if /^\s*\*\s+\S/;
+  return "head2"        if /^##\s+/;
+  return "head1"        if /^#\s+/;
+  return "cmd"          if /^---+$/;
+  return "quote"        if /^>/;
+  return "text";
+}
+
+sub _item_text {
+  local ($_) = $_[0];
+  return $1 if /^\.\s+(\S.*)/;
+  return $1 if /^\)\s+(\S.*)/;
+  return $1 if /^\s*\*\s+(\S.*)/;
+  return '';
+}
+
+sub _skip_blanks {
+  my ($lines) = @_;
+  shift @$lines while @$lines && $lines->[0] =~ /^\s*$/;
+}
+
+# ---------------------------------------------------------------------------
+# Recursive descent parser
+# ---------------------------------------------------------------------------
+
+sub _parse_doc {
+  my ($self, $lines) = @_;
+  my @doc;
+  while (@$lines) {
+    my $c = _classify($lines->[0]);
+    if ($c eq "blank") {
+      shift @$lines;
+      push @doc, PleaTex::Node::Blank->new;
+    } elsif ($c eq "head1") {
+      (shift @$lines) =~ /^#\s+(.+)/;
+      push @doc, PleaTex::Node::Heading->new(level => 1, text => $1);
+    } elsif ($c eq "head2") {
+      (shift @$lines) =~ /^##\s+(.+)/;
+      push @doc, PleaTex::Node::Heading->new(level => 2, text => $1);
+    } elsif ($c eq "cmd") {
+      shift @$lines;
+      push @doc, PleaTex::Node::Command->new(name => "doublespacing");
+    } elsif ($c eq "quote") {
+      push @doc, $self->_parse_quote($lines);
+    } elsif ($c eq "num" || $c eq "alpha" || $c eq "bullet") {
+      push @doc, $self->_parse_list($lines, $c);
+    } elsif ($c =~ /^close_/) {
+      warn "orphaned close marker: $lines->[0]\n";
+      shift @$lines;
+    } else {
+      push @doc, $self->_parse_para($lines);
+    }
+  }
+  return \@doc;
+}
+
+sub _parse_list {
+  my ($self, $lines, $type) = @_;
+  my @items;
+  while (@$lines) {
+    _skip_blanks($lines);
+    last unless @$lines;
+    my $c = _classify($lines->[0]);
+    if ($c eq "close_$type") { shift @$lines; last }
+    last if $c ne $type;
+    push @items, $self->_parse_item($lines, $type);
+  }
+  return PleaTex::Node::List->new(type => $type, items => \@items);
+}
+
+sub _parse_item {
+  my ($self, $lines, $type) = @_;
+  my @buf = (_item_text(shift @$lines));
+  my $nested;
+  while (@$lines) {
+    my $c = _classify($lines->[0]);
+    if ($c eq "blank") {
+      _skip_blanks($lines);
+      last unless @$lines;
+      $c = _classify($lines->[0]);
+      if ($c eq "num" || $c eq "alpha" || $c eq "bullet") {
+        $nested = $self->_parse_list($lines, $c)
+          if ($DEPTH{$c} // 0) > ($DEPTH{$type} // 0);
+      }
+      last;
+    }
+    last if $c eq $type || $c =~ /^close_/;
+    my $line = shift @$lines;
+    $line =~ s/^\s+|\s+$//g;
+    push @buf, $line if length $line;
+  }
+  return PleaTex::Node::Item->new(
+    text => join(" ", @buf),
+    ($nested ? (list => $nested) : ()),
+  );
+}
+
+sub _parse_para {
+  my ($self, $lines) = @_;
+  my @buf;
+  while (@$lines) {
+    last if _classify($lines->[0]) ne "text";
+    my $line = shift @$lines;
+    $line =~ s/^\s+|\s+$//g;
+    push @buf, $line if length $line;
+  }
+  return PleaTex::Node::Paragraph->new(text => join(" ", @buf));
+}
+
+sub _parse_quote {
+  my ($self, $lines) = @_;
+  my @buf;
+  while (@$lines && $lines->[0] =~ /^>\s*(.*)/) {
+    push @buf, $1;
+    shift @$lines;
+  }
+  return PleaTex::Node::Blockquote->new(text => join(" ", @buf));
+}
+
+# ---------------------------------------------------------------------------
+# Top-level parse and rewrite
+# ---------------------------------------------------------------------------
+
+sub _parse {
+  my ($self) = @_;
+  my @lines = map { s/\r$//r } split(/\n/, $self->{src}->slurp_utf8);
+  $self->{doc} = $self->_parse_doc(\@lines);
+}
+
 sub rewrite {
   my ($self) = @_;
   my $src = $self->{src};
@@ -26,107 +173,27 @@ sub rewrite {
 
 sub _rewrite_source {
   my ($text) = @_;
-  my (@out, $paragraph_has_item, $changes) = ((), 0, 0);
+  my (@out, $had_item, $changes) = ((), 0, 0);
   for (split(/\n/, $text, -1)) {
     if (/^\s*$/ || /^\.\s*$/ || /^\)\s*$/ || /^\s*\*\s*$/ || /^---+$/ || /^[#]{1,2}\s+/) {
-      $paragraph_has_item = 0;
-      push @out, $_;
+      $had_item = 0; push @out, $_;
     } elsif (/^(\.)(\s*)(.+)$/) {
-      push(@out, ""), $changes++ if $paragraph_has_item;
+      push(@out, ""), $changes++ if $had_item;
       $_ = ". $3", $changes++ unless length $2;
-      $paragraph_has_item = 1;
-      push @out, $_;
+      $had_item = 1; push @out, $_;
     } elsif (/^(\s*)(\*)(\s*)(.+)$/) {
-      push(@out, ""), $changes++ if $paragraph_has_item;
+      push(@out, ""), $changes++ if $had_item;
       $_ = "$1* $4", $changes++ unless length $3;
-      $paragraph_has_item = 1;
-      push @out, $_;
+      $had_item = 1; push @out, $_;
     } elsif (/^(\))(\s*)(.+)$/) {
-      push(@out, ""), $changes++ if $paragraph_has_item;
+      push(@out, ""), $changes++ if $had_item;
       $_ = ") $3", $changes++ unless length $2;
-      $paragraph_has_item = 1;
-      push @out, $_;
+      $had_item = 1; push @out, $_;
     } else {
       push @out, $_;
     }
   }
   return (join("\n", @out), $changes);
-}
-
-sub _warn_item_spacing {
-  my ($warnings, $path, $line, $marker, $space, $had_item) = @_;
-  push @$warnings, "$path:$line: warning: list item marker '$marker' should be followed by a space"
-    unless length $space;
-  push @$warnings, "$path:$line: warning: list item should be separated from the previous marked item by a blank line"
-    if $$had_item;
-  $$had_item = 1;
-}
-
-sub _parse {
-  my ($self) = @_;
-  my $path = $self->{src};
-  my $text = $path->slurp_utf8;
-  my (@doc, @warnings, @buf);
-  my ($pending, $had_item) = (undef, 0);
-
-  my $flush = sub {
-    return unless @buf;
-    my $text = join(" ", @buf);
-    my $node =
-      !defined($pending)           ? PleaTex::Node::Paragraph->new(text => $text) :
-      $pending eq "blockquote"     ? PleaTex::Node::Blockquote->new(text => $text) :
-                                     PleaTex::Node::Item->new(list => $pending, text => $text);
-    push @doc, $node;
-    @buf = ();
-    $pending = undef;
-  };
-
-  my $line = 0;
-  for (split(/\n/, $text)) {
-    $line++;
-    s/\r//g;
-    if (/^\s*$/) {
-      $flush->(); $had_item = 0;
-      push @doc, PleaTex::Node::Blank->new;
-    } elsif (/^\.\s*$/) {
-      $flush->(); $had_item = 0;
-      push @doc, PleaTex::Node::Close->new(list => "num");
-    } elsif (/^\)\s*$/) {
-      $flush->(); $had_item = 0;
-      push @doc, PleaTex::Node::Close->new(list => "alpha");
-    } elsif (/^\s*\*\s*$/) {
-      $flush->(); $had_item = 0;
-      push @doc, PleaTex::Node::Close->new(list => "bullet");
-    } elsif (/^---+$/) {
-      $flush->(); $had_item = 0;
-      push @doc, PleaTex::Node::Command->new(name => "doublespacing");
-    } elsif (/^##\s+(.+)$/) {
-      $flush->(); $had_item = 0;
-      push @doc, PleaTex::Node::Heading->new(level => 2, text => $1);
-    } elsif (/^#\s+(.+)$/) {
-      $flush->(); $had_item = 0;
-      push @doc, PleaTex::Node::Heading->new(level => 1, text => $1);
-    } elsif (/^(\.)(\s*)(.+)$/) {
-      _warn_item_spacing(\@warnings, $path, $line, $1, $2, \$had_item);
-      $flush->(); $pending = "num"; push @buf, $3;
-    } elsif (/^\s*(\*)(\s*)(.+)$/) {
-      _warn_item_spacing(\@warnings, $path, $line, $1, $2, \$had_item);
-      $flush->(); $pending = "bullet"; push @buf, $3;
-    } elsif (/^(\))(\s*)(.+)$/) {
-      _warn_item_spacing(\@warnings, $path, $line, $1, $2, \$had_item);
-      $flush->(); $pending = "alpha"; push @buf, $3;
-    } elsif (/^>\s*(.*)$/) {
-      unless (defined $pending && $pending eq "blockquote") {
-        $flush->(); $pending = "blockquote";
-      }
-      push @buf, $1;
-    } else {
-      push @buf, $_;
-    }
-  }
-  $flush->();
-  $self->{doc}      = \@doc;
-  $self->{warnings} = \@warnings;
 }
 
 1;

@@ -9,7 +9,7 @@ use Nobody::Util;
 use Nobody::PP;
 use Env qw( @PATH @PERL5LIB );
 our(@VERSION) = qw( 0 1 0 );
-
+use vars qw( $trace );
 my($pwd)=path(".");
 unshift(@PATH, $pwd->child("bin"));
 unshift(@PERL5LIB, $pwd->child("lib"));
