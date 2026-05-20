@@ -1,6 +1,11 @@
 package PleaTex::Tex;
 use Nobody::Util;
 
+#\usepackage{draftwatermark}
+#\SetWatermarkText{\shortstack{DRAFT \\\\ DRAFT \\\\ DRAFT}}
+#\SetWatermarkAngle{90}
+#\SetWatermarkScale{1.5}
+#\SetWatermarkColor{red!20!white}
 my $PREAMBLE = q{
 \documentclass[12pt]{article}
 \usepackage[margin=1in]{geometry}
@@ -10,11 +15,6 @@ my $PREAMBLE = q{
 \usepackage{newtxtext}
 \usepackage{needspace}
 \usepackage{xcolor}
-\usepackage{draftwatermark}
-\SetWatermarkText{\shortstack{DRAFT \\\\ DRAFT \\\\ DRAFT}}
-\SetWatermarkAngle{90}
-\SetWatermarkScale{1.5}
-\SetWatermarkColor{red!20!white}
 
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0.7em}

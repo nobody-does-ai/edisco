@@ -3,45 +3,42 @@ use Nobody::Util;
 use PleaTex::Node;
 
 sub new {
-  my ($class, $src) = @_;
-  my $self = bless { src => path($src), doc => [], warnings => [] }, $class;
-  $self->_parse;
+  my ($class, $src, %args) = @_;
+  my $self = bless {
+    src     => $src = path($src),
+    doc     => [],
+    cases   => [],
+    warnings => [],
+    cap_dir => $args{cap_dir} ? path($args{cap_dir}) : undef,
+    case    => $args{case},
+  }, $class;
+  $self->parse;
   $self;
 }
 
 sub doc      { $_[0]{doc}      }
 sub warnings { @{$_[0]{warnings}} }
 sub src      { $_[0]{src}      }
+sub cases    { @{$_[0]{cases}} }
 
-sub _include_path {
-  my ($base, $name) = @_;
-  my @candidates = (
-    path($name),
-    path($base->parent, $name),
-    path("../src", $name),
-    path("src", $name),
-  );
-  for my $candidate (@candidates) {
-    return $candidate if $candidate->exists;
-  }
-  die "$base: include not found: $name\n";
-}
-
-sub _slurp_with_includes {
-  my ($self, $src, $seen) = @_;
-  $seen ||= {};
-  $src = path($src);
-  my $key = $src->absolute->stringify;
-  die "$src: recursive include\n" if $seen->{$key}++;
+sub _slurp_source {
+  my ($self) = @_;
+  my @lines = map { s/\r$//r } split /\n/, $self->{src}->slurp_utf8, -1;
   my @out;
-  for my $line (split(/\n/, $src->slurp_utf8, -1)) {
-    if ($line =~ /^\s*\@include\s+(\S+)\s*$/) {
-      push @out, $self->_slurp_with_includes(_include_path($src, $1), { %$seen });
-      next;
-    }
+  die $self->{src} . ": first line must be \@cases\n"
+    unless @lines && $lines[0] =~ /^\@cases\s+(.+)/;
+  $self->{cases} = [ split ' ', $1 ];
+  shift @lines;
+  if (defined(my $case = $self->{case})) {
+    my $dir = $self->{cap_dir} or die "@cases requires cap_dir\n";
+    my $cap = $dir->child("$case.md");
+    die "$cap: caption not found\n" unless -e "$cap";
+    push @out, map { s/\r$//r } split /\n/, $cap->slurp_utf8, -1;
+  }
+  for my $line (@lines) {
     push @out, $line;
   }
-  return join("\n", @out);
+  join "\n", @out;
 }
 
 # ---------------------------------------------------------------------------
@@ -87,7 +84,7 @@ sub _skip_blanks {
 # Recursive descent parser
 # ---------------------------------------------------------------------------
 
-sub _parse_doc {
+sub parse_doc {
   my ($self, $lines) = @_;
   my @doc;
   while (@$lines) {
@@ -105,20 +102,20 @@ sub _parse_doc {
       shift @$lines;
       push @doc, PleaTex::Node::Command->new(name => "doublespacing");
     } elsif ($c eq "quote") {
-      push @doc, $self->_parse_quote($lines);
+      push @doc, $self->parse_quote($lines);
     } elsif ($c eq "num" || $c eq "alpha" || $c eq "bullet") {
-      push @doc, $self->_parse_list($lines, $c);
+      push @doc, $self->parse_list($lines, $c);
     } elsif ($c =~ /^close_/) {
       warn "orphaned close marker: $lines->[0]\n";
       shift @$lines;
     } else {
-      push @doc, $self->_parse_para($lines);
+      push @doc, $self->parse_para($lines);
     }
   }
   return \@doc;
 }
 
-sub _parse_list {
+sub parse_list {
   my ($self, $lines, $type) = @_;
   my @items;
   while (@$lines) {
@@ -127,12 +124,12 @@ sub _parse_list {
     my $c = _classify($lines->[0]);
     if ($c eq "close_$type") { shift @$lines; last }
     last if $c ne $type;
-    push @items, $self->_parse_item($lines, $type);
+    push @items, $self->parse_item($lines, $type);
   }
   return PleaTex::Node::List->new(type => $type, items => \@items);
 }
 
-sub _parse_item {
+sub parse_item {
   my ($self, $lines, $type) = @_;
   my @buf = (_item_text(shift @$lines));
   my @blocks;
@@ -144,18 +141,18 @@ sub _parse_item {
       $c = _classify($lines->[0]);
       if ($c eq "num" || $c eq "alpha" || $c eq "bullet") {
         if (($DEPTH{$c} // 0) > ($DEPTH{$type} // 0)) {
-          push @blocks, $self->_parse_list($lines, $c);
+          push @blocks, $self->parse_list($lines, $c);
           next;
         }
         last;
       }
       last if $c =~ /^close_/ || $c eq "head1" || $c eq "head2" || $c eq "cmd";
-      push @blocks, $c eq "quote" ? $self->_parse_quote($lines) : $self->_parse_para($lines);
+      push @blocks, $c eq "quote" ? $self->parse_quote($lines) : $self->parse_para($lines);
       next;
     }
     last if $c eq $type || $c =~ /^close_/;
     if ($c eq "quote") {
-      push @blocks, $self->_parse_quote($lines);
+      push @blocks, $self->parse_quote($lines);
       next;
     }
     my $line = shift @$lines;
@@ -168,7 +165,7 @@ sub _parse_item {
   );
 }
 
-sub _parse_para {
+sub parse_para {
   my ($self, $lines) = @_;
   my @buf;
   while (@$lines) {
@@ -180,7 +177,7 @@ sub _parse_para {
   return PleaTex::Node::Paragraph->new(text => join(" ", @buf));
 }
 
-sub _parse_quote {
+sub parse_quote {
   my ($self, $lines) = @_;
   my @buf;
   while (@$lines && $lines->[0] =~ /^>\s*(.*)/) {
@@ -194,10 +191,10 @@ sub _parse_quote {
 # Top-level parse and rewrite
 # ---------------------------------------------------------------------------
 
-sub _parse {
+sub parse {
   my ($self) = @_;
-  my @lines = map { s/\r$//r } split(/\n/, $self->_slurp_with_includes($self->{src}));
-  $self->{doc} = $self->_parse_doc(\@lines);
+  my @lines = split(/\n/, $self->_slurp_source);
+  $self->{doc} = $self->parse_doc(\@lines);
 }
 
 sub rewrite {
