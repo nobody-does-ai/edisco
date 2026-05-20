@@ -1,4 +1,5 @@
 #!/usr/bin/env perl
+use lib::dot;
 #    BEGIN { use Module::Gather; };
 use common::sense;
 use Nobody::Util;
@@ -29,83 +30,81 @@ sub main(@) {
   clean_maildir_cur($dir);
   $dir->save_index;
 
-  {
-    my $folder = $config->{target_label};
-    log_msg("Using pass entry $pass_entry for $config->{user}");
-    log_msg("Selecting folder: $folder");
-    $imap->select($folder) or die "Could not select $folder: $@";
+  my $folder = $config->{target_label};
+  log_msg("Using pass entry $pass_entry for $config->{user}");
+  log_msg("Selecting folder: $folder");
+  $imap->select($folder) or die "Could not select $folder: $@";
 
-    my $uv = eval { $imap->uidvalidity($folder) };
-    $dir->set_uidvalidity($uv) if defined $uv;
+  my $uv = eval { $imap->uidvalidity($folder) };
+  $dir->set_uidvalidity($uv) if defined $uv;
 
-    log_msg(@{$config->{targets}} ? "Starting individual term searches..." : "No targets configured; searching ALL messages...");
+  log_msg(@{$config->{targets}} ? "Starting individual term searches..." : "No targets configured; searching ALL messages...");
 
-    my @all_uids;
-    die "no targets!" unless @{$config->{targets}};
-    my(@t);
-    if (@t=@{$config->{targets}}) {
-      foreach my $term (@t) {
-        my $query = qq(TEXT "$term");
-        my @results = $imap->search($query);
-        log_msg(sprintf("Term [%s]: %d results", $term, scalar @results));
-        push(@all_uids, @results);
-      }
-    } else {
-      die "no targets!";
-#          @all_uids = $imap->search('ALL');
-#          log_msg(sprintf("ALL: %d results", scalar @all_uids));
+  my @all_uids;
+  die "no targets!" unless @{$config->{targets}};
+  my(@t);
+  if (@t=@{$config->{targets}}) {
+    foreach my $term (@t) {
+      my $query = qq(TEXT "$term");
+      my @results = $imap->search($query);
+      log_msg(sprintf("Term [%s]: %d results", $term, scalar @results));
+      push(@all_uids, @results);
+    }
+  } else {
+    die "no targets!";
+    #          @all_uids = $imap->search('ALL');
+    #          log_msg(sprintf("ALL: %d results", scalar @all_uids));
+  }
+
+  @all_uids = uniq(@all_uids);
+  log_msg(sprintf("Total unique UIDs to process: %d", scalar @all_uids));
+
+  my @todo_uids = grep { !$dir->uid_known($_) } @all_uids;
+  log_msg(sprintf("UIDs not present in index (to fetch): %d", scalar @todo_uids));
+
+  my $added = 0;
+
+  for my $uid (@todo_uids) {
+    my $raw=$imap->message_string($uid);
+    my $msg = Msg::Builder->from_mime($raw, $dir->inc);
+    $msg->msgdir($dir);
+    my $mid = $msg->message_id;
+
+    unless ($mid) {
+      log_msg("WARNING: UID $uid has no Message-ID; skipping (md5=" . $msg->md5 . ").");
+      next;
     }
 
-    @all_uids = uniq(@all_uids);
-    log_msg(sprintf("Total unique UIDs to process: %d", scalar @all_uids));
+    my $base = $msg->filename();
 
-    my @todo_uids = grep { !$dir->uid_known($_) } @all_uids;
-    log_msg(sprintf("UIDs not present in index (to fetch): %d", scalar @todo_uids));
-
-    my $added = 0;
-
-    for my $uid (@todo_uids) {
-      my $raw=$imap->message_string($uid);
-      my $msg = Msg::Builder->from_mime($raw, $dir->inc);
-      $msg->msgdir($dir);
-      my $mid = $msg->message_id;
-
-      unless ($mid) {
-        log_msg("WARNING: UID $uid has no Message-ID; skipping (md5=" . $msg->md5 . ").");
+    if (defined $dir->message_record($mid)) {
+      $dir->remember_uid($uid, $mid);
+      if ($dir->has_message_file($base)) {
         next;
       }
-
-      my $base = $msg->filename();
-
-      if (defined $dir->message_record($mid)) {
-        $dir->remember_uid($uid, $mid);
-        if ($dir->has_message_file($base)) {
-          next;
-        }
-        log_msg("WARNING: index has $mid but cur/$base is missing; restaging message from UID $uid.");
-      }
-
-      unless ($dir->has_message_file($base)) {
-        $msg->save;
-      }
-
-      $dir->remember_message($msg, $uid);
-      $added++;
-      $dir->save_index unless $added %10;
-      log_msg("$added");
+      log_msg("WARNING: index has $mid but cur/$base is missing; restaging message from UID $uid.");
     }
 
-    $dir->save_index;
+    unless ($dir->has_message_file($base)) {
+      $msg->save;
+    }
 
-    clean_maildir_cur($dir);
-
-    my $promoted = $dir->promote_staged;
-
-    clean_maildir_cur($dir);
-    $dir->save_index;
-
-    log_msg("Sync complete. $added new unique messages downloaded; $promoted promoted into cur/.");
+    $dir->remember_message($msg, $uid);
+    $added++;
+    $dir->save_index unless $added %10;
+    log_msg("$added");
   }
+
+  $dir->save_index;
+
+  clean_maildir_cur($dir);
+
+  my $promoted = $dir->promote_staged;
+
+  clean_maildir_cur($dir);
+  $dir->save_index;
+
+  log_msg("Sync complete. $added new unique messages downloaded; $promoted promoted into cur/.");
 
   $imap->logout if $imap && eval { $imap->IsConnected };
 }
