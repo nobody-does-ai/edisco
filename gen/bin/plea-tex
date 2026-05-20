@@ -9,45 +9,130 @@ use Nobody::Util;
 use Nobody::PP;
 use PleaTex::Lex;
 use PleaTex::Tex;
-open(STDIN, "</dev/null");
-our (@VERSION) = qw( 0 2 0 );
+use File::Copy qw(copy);
+use POSIX qw(strftime);
 use utf8;
 use open ':std', ':encoding(UTF-8)';
+open(STDIN, "</dev/null");
+our (@VERSION) = qw( 0 3 0 );
 
-sub main(@) {
-  my ($final, $rewrite) = (1, 0);
-  for (keys @_) {
-    if ($_[$_] eq '--') { $_[$_] = undef; last }
-    ($final,   $_[$_]) = (1, undef) if $_[$_] eq '--final';
-    ($rewrite, $_[$_]) = (1, undef) if $_[$_] eq '--rewrite';
+sub today { strftime "%Y-%m-%d", localtime }
+
+sub needs_rebuild {
+  my ($src, $dst) = @_;
+  return 1 unless -e "$dst";
+  (stat "$src")[9] > (stat "$dst")[9];
+}
+
+my @latex_jobs;
+
+sub start_pdflatex {
+  my ($tex) = @_;
+  pipe(my $rfd, my $wfd);
+  my $pid = fork // die "fork: $!";
+  if ($pid == 0) {
+    open STDOUT, ">&", $wfd;
+    open STDERR, ">&", $wfd;
+    close $rfd;
+    chdir "${\$tex->parent}";
+    exec "pdflatex", $tex->basename;
+    die "exec pdflatex: $!";
   }
-  my $cwd = readlink("/proc/self/cwd");
-  unless ($cwd =~ m{/bld$}) {
-    path("bld")->mkpath;
-    chdir("bld");
+  close $wfd;
+  push @latex_jobs, { pid => $pid, tex => $tex, rfd => $rfd };
+}
+
+sub collect_pdflatex {
+  for my $job (@latex_jobs) {
+    my @out = readline($job->{rfd});
+    close $job->{rfd};
+    waitpid($job->{pid}, 0);
+    if ($?) {
+      say STDERR "FAILED: $job->{tex}";
+      eex(\@out);
+    }
   }
-  $ENV{PWD} = readlink("/proc/self/cwd");
-  my @files = map { path($_) } grep { defined } @_;
-  unless (@files) {
-    @files = map { path($_) } glob("../bld/*.md");
+  @latex_jobs = ();
+}
+
+sub scan_cases {
+  my ($src) = @_;
+  my $first = (split /\n/, path($src)->slurp_utf8, 2)[0] // '';
+  die "$src: first line must be \@cases\n" unless $first =~ /^\@cases\s+(.+)/;
+  return split ' ', $1;
+}
+
+sub main {
+  my ($rewrite, @explicit) = (0);
+  for (@_) {
+    if ($_ eq '--rewrite') { $rewrite = 1 } else { push @explicit, $_ }
   }
-  unless (@files) {
-    system("cp $_ .") for map { path($_) } glob("../src/*.md");
-    @files = map { path($_) } glob("../bld/*.md");
+
+  my $base = path(".")->absolute;
+  until (-d $base->child("src")) {
+    my $up = $base->parent;
+    die "cannot find src/ directory\n" if "$up" eq "$base";
+    $base = $up;
   }
-  for my $src (@files) {
-    say STDERR $rewrite ? "REWRITE: $src" : "PARSE: $src";
-    my $lex = PleaTex::Lex->new($src);
-    say STDERR $_ for $lex->warnings;
+
+  my $src_dir = $base->child("src");
+  my $bld_dir = $base->child("bld");
+  my $dst_dir = $base->child("dst");
+  my $cap_dir = $src_dir->child("cap");
+
+  $bld_dir->mkpath;
+  $dst_dir->mkpath;
+
+  my @sources = @explicit
+    ? map { path($_) } @explicit
+    : sort { "$a" cmp "$b" } $src_dir->children(qr/\.md$/);
+
+  my $date = today();
+
+  for my $src (@sources) {
     if ($rewrite) {
-      $lex->rewrite;
+      say STDERR "REWRITE: $src";
+      PleaTex::Lex->new($src)->rewrite;
       next;
     }
-    (my $out_path = "$src") =~ s/\.[^.]+$/.tex/;
-    path($out_path)->spew(
-      PleaTex::Tex->new(final => $final)->render($lex->doc)
-    );
+
+    my $stem   = $src->basename(".md");
+    my @cases  = scan_cases($src);
+    my @jobs   = @cases
+      ? map { { case => $_, out => "$date-$_-$stem" } } @cases
+      : ({ case => undef, out => $stem });
+
+    for my $job (@jobs) {
+      my $tex = $bld_dir->child("$job->{out}.tex");
+      next unless needs_rebuild($src, $tex);
+      say STDERR "PARSE: $src -> " . $tex->basename;
+      my $lex = PleaTex::Lex->new($src,
+        cap_dir => $cap_dir,
+        (defined $job->{case} ? (case => $job->{case}) : ()),
+      );
+      say STDERR "  warn: $_" for $lex->warnings;
+      $tex->spew_utf8(PleaTex::Tex->new(final => 1)->render($lex->doc));
+    }
+  }
+
+  return if $rewrite;
+
+  for my $tex (sort { "$a" cmp "$b" } $bld_dir->children(qr/\.tex$/)) {
+    (my $pdf_name = $tex->basename) =~ s/\.tex$/.pdf/;
+    my $pdf = $bld_dir->child($pdf_name);
+    next unless needs_rebuild($tex, $pdf);
+    say STDERR "LATEX: " . $tex->basename;
+    start_pdflatex($tex);
+  }
+
+  collect_pdflatex();
+
+  for my $pdf (sort { "$a" cmp "$b" } $bld_dir->children(qr/\.pdf$/)) {
+    my $dst = $dst_dir->child($pdf->basename);
+    next unless needs_rebuild($pdf, $dst);
+    say STDERR "COPY: " . $pdf->basename;
+    copy("$pdf", "$dst") or die "copy $pdf: $!";
   }
 }
 
-main(splice(@ARGV));
+main(@ARGV);
