@@ -12,6 +12,7 @@ our %opt;
 
 sub main {
   my $maildir  = MsgDir->new(maildir => $opt{maildir});
+  eex($maildir);
   my %bopts    = (domain => $opt{domain}, me => $opt{ms});
   my ($n_sms, $n_mms) = (0, 0);
 

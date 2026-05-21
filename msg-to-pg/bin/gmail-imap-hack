@@ -1,0 +1,311 @@
+#!/usr/bin/env perl
+use lib::dot;
+#    BEGIN { use Module::Gather; };
+use common::sense;
+use Nobody::Util;
+use MsgDir;
+use Msg;
+use Msg::Builder;
+BEGIN {
+  local(@_) = "$Dir";
+  s{dir/*$}{} for @_;
+};
+use Nobody::JSON qw(json);
+use Mail::IMAPClient;
+use IO::Socket::SSL;
+use Carp::Always;
+BEGIN {
+  open(STDERR,">&".fileno(STDOUT));
+};
+sub xcfg {
+  state($cfg);
+  unless(defined($cfg)){
+    state($entry);
+    $entry = "gmail/rich.freeman.paul";
+
+    my($json)=join("",qx(pass show -- $entry | jq));
+    print $json for 1 .. 10;
+    $cfg=json->decode($json);
+    die "$@" if "$@";
+    die "Failed to read pass entry $entry\n" if $? != 0;
+    die "no cfg" unless defined $cfg;
+    eex($_);
+  };
+  $cfg->{$_};
+};
+sub cfg($) {
+  my(%cfg);
+  $cfg{key}=shift;
+  $cfg{val}=xcfg($cfg{key});
+  eex(\%cfg);
+  $cfg{val};
+};
+sub imap() {
+  for(qw( imap_server imap_port user pass ) ){
+    say cfg($_);
+  }
+  my $socket = IO::Socket::SSL->new(
+    PeerAddr => cfg("imap_server"),
+    PeerPort => cfg("imap_port"),
+  ) or die "SSL socket failed: $@";
+
+  eex("imap");
+  my $imap = Mail::IMAPClient->new(
+    User     => cfg("user"),
+    Password => cfg("pass"),
+    Socket   => $socket,
+    Raw      => 1,
+    Uid      => 1,
+  ) or die "IMAP connection failed: $@";
+
+  return $imap;
+}
+sub log_msg {
+  my (@loc) = caller(0);
+  say $loc[1], ":", $loc[2], ": ", sprintf("[%s] %s", serdate, "@_");
+}
+sub main(@);
+main(@ARGV);
+my($raw);
+BEGIN {
+  open($raw,">>email.raw.jsonl");
+  $raw->autoflush;
+  sub save_raw {
+    $raw->say($_) for @_;
+    system("wc -l email.raw.jsonl");
+  };
+};
+END {
+  close($raw);
+  system("wc -l email.raw.jsonl");
+};
+sub main(@) {
+  $DB::single=1;
+  my $dir = MsgDir->new();
+  my $idx = $dir->idx;
+
+  my $imap = imap();
+  die "IMAP session was not created\n" unless $imap;
+
+  clean_maildir_cur($dir);
+  $dir->save_index;
+
+  my $folder = cfg("target_label");
+  my %uid;
+  $imap->select($folder) or die "Could not select $folder: $@";
+
+  my $uv = eval { $imap->uidvalidity($folder) };
+  eex({uv=>$uv});
+  $dir->set_uidvalidity($uv) if defined $uv;
+
+  log_msg(@{cfg("targets")} ? "Starting individual term searches..." : "No targets configured; searching ALL messages...");
+
+  my @all_uids;
+  die "no targets!" unless @{cfg("targets")};
+  my(@t);
+  if (@t=@{cfg("targets")}) {
+    foreach my $term (@t) {
+      my $query = qq(TEXT "$term");
+      my @results = $imap->search($query);
+      log_msg(sprintf("Term [%s]: %d results", $term, scalar @results));
+      push(@all_uids, @results);
+    }
+  } else {
+    die "no targets!";
+    #          @all_uids = $imap->search('ALL');
+    #          log_msg(sprintf("ALL: %d results", scalar @all_uids));
+  }
+
+  @all_uids = uniq(@all_uids);
+  log_msg(sprintf("Total unique UIDs to process: %d", scalar @all_uids));
+
+  my @todo_uids = grep { !$dir->uid_known($_) } @all_uids;
+  log_msg(sprintf("UIDs not present in index (to fetch): %d", scalar @todo_uids));
+
+  my $added = 0;
+
+  for my $uid (@todo_uids) {
+    eex($dir);
+    my $raw=$imap->message_string($uid);
+    my $msg = Msg::Builder->from_mime($raw, $dir->inc);
+    $msg->msgdir($dir);
+    my $mid = $msg->message_id;
+
+    unless ($mid) {
+      log_msg("WARNING: UID $uid has no Message-ID; skipping (md5=" . $msg->md5 . ").");
+      next;
+    }
+
+    my $base = $msg->filename();
+
+    if (defined $dir->message_record($mid)) {
+      $dir->remember_uid($uid, $mid);
+      if ($dir->has_message_file($base)) {
+        next;
+      }
+      log_msg("WARNING: index has $mid but cur/$base is missing; restaging message from UID $uid.");
+    }
+
+    unless ($dir->has_message_file($base)) {
+      $msg->save;
+    }
+
+    $dir->remember_message($msg, $uid);
+    $added++;
+    $dir->save_index unless $added %10;
+    log_msg("$added");
+  }
+
+  $dir->save_index;
+
+  clean_maildir_cur($dir);
+
+  my $promoted = $dir->promote_staged;
+
+  clean_maildir_cur($dir);
+  $dir->save_index;
+
+  log_msg("Sync complete. $added new unique messages downloaded; $promoted promoted into cur/.");
+
+  $imap->logout if $imap && eval { $imap->IsConnected };
+}
+sub resolve_pass_entry {
+  die "usage: resolve_pass_entry( arg )" unless @_==1;
+  my ($arg) = @_;
+  return $arg if defined($arg) && length($arg) && $arg =~ m{/};
+  return "gmail/$arg" if defined($arg) && length($arg);
+  return "gmail/rich.freeman.paul";
+}
+
+sub load_account_config {
+
+  #      my @required = qw(user pass target_label maildir targets);
+  #      for my $key (@required) {
+  #        die "Missing required config key '$key' in pass entry $entry\n"
+  #      }
+  #    
+  #      die "Config key 'user' must be a non-empty string\n"
+  #      unless defined(cfg("user}) && !ref($cfg->{user}) && length($cfg->{user"));
+  #      die "Config key 'pass' must be a non-empty string\n"
+  #      unless defined(cfg("pass}) && !ref($cfg->{pass}) && length($cfg->{pass"));
+  #      die "Config key 'imap_server' must be a non-empty string\n"
+  #      unless defined(cfg("imap_server}) && !ref($cfg->{imap_server}) && length($cfg->{imap_server"));
+  #      die "Config key 'imap_port' must be numeric\n"
+  #      unless defined(cfg("imap_port}) && $cfg->{imap_port") =~ /\A\d+\z/;
+  #      die "Config key 'target_label' must be a non-empty string\n"
+  #      unless defined(cfg("target_label}) && !ref($cfg->{target_label}) && length($cfg->{target_label"));
+  #      die "Config key 'maildir' must be a non-empty string\n"
+  #      unless defined(cfg("maildir}) && !ref($cfg->{maildir}) && length($cfg->{maildir"));
+  #      die "Config key 'targets' must be a JSON array\n"
+  #      unless ref(cfg("targets")) eq 'ARRAY';
+  #      for my $term (@ cfg("targets")) {
+  #        die "Each target must be a non-empty string\n"
+  #        unless defined($term) && !ref($term) && length($term);
+  #      }
+  #    
+  #      if ($entry =~ m{\Agmail-imap/([^/]+)\z}) {
+  #        die "Pass entry user '$1' does not match config user 'cfg("user")'\n"
+  #        unless cfg("user") eq $1;
+  #      }
+
+}
+
+#    sub imap {
+#      die "usage: imap (cfg)" unless @_==1;
+#      my ($cfg) = @_;
+#    
+#      my $socket = IO::Socket::SSL->new(
+#        PeerAddr => cfg("imap_server"),
+#        PeerPort => cfg("imap_port"),
+#      ) or die "SSL socket failed: $@";
+#    
+#      my $imap = Mail::IMAPClient->new(
+#        User     => cfg("user"),
+#        Password => cfg("pass"),
+#        Socket   => $socket,
+#        Raw      => 1,
+#        Uid      => 1,
+#      ) or die "IMAP connection failed: $@";
+#    
+#      return $imap;
+#    }
+
+
+
+
+sub rebuild_md5_manifest {
+  my ($dir, @cur_dir) = @_;
+  @cur_dir = ($dir->cur) unless @cur_dir;
+  my $count = 0;
+  while (@cur_dir) {
+    my @lines;
+    my $cur_dir = shift(@cur_dir);
+    for my $p ($cur_dir->children) {
+      if (-d $p) {
+        push(@cur_dir, $p);
+      } elsif (-f $p) {
+        my $md5 = $dir->msg($p)->md5;
+        push @lines, "$md5  " . $p->basename;
+      }
+    }
+    my $manifest = @lines ? join("\n", @lines) . "\n" : "";
+    $cur_dir->child('.md5')->spew_raw($manifest);
+    $count += scalar(@lines);
+    eex({cur_dir=>\@cur_dir});
+  }
+  return $count;
+}
+
+sub clean_maildir_cur {
+  die "clean_maildir_cur( msgdir )" unless @_==1;
+  my ($dir) = @_;
+  my $cur_dir = $dir->cur;
+  my @paths = sort $cur_dir->children;
+
+  for my $p (@paths) {
+    next unless -f $p;
+    my $bn = $p->basename;
+    next if $bn =~ /^\./;
+
+    my $msg = $dir->msg($p);
+    my $canon = $msg->filename();
+
+    if ($bn eq $canon) {
+      next;
+    }
+
+    my $bn_md5 = Msg::md5_from_filename($bn);
+    my $msg_md5 = $msg->md5;
+    if (defined($bn_md5) && $bn_md5 ne $msg_md5) {
+      log_msg("WARNING: cur/$bn appears altered (md5 is $msg_md5). Deleting and dropping index entries.");
+      $p->remove;
+      $dir->drop_messages_by_md5_filename($bn);
+      next;
+    }
+
+    my $target = $cur_dir->child($canon);
+    if ($target->exists) {
+      log_msg("WARNING: cur/$bn renamed; canonical cur/$canon already exists. Deleting cur/$bn.");
+      $p->remove;
+    } else {
+      log_msg("WARNING: cur/$bn renamed; restoring canonical name cur/$canon");
+      $p->move($target);
+    }
+  }
+
+  my %have;
+  for my $p (grep { -f $_ && $_->basename !~ /^\./ } $cur_dir->children) {
+    my $md5 = Msg::md5_from_filename($p->basename) // next;
+    $have{$md5} = $p->basename;
+  }
+  for my $mid (keys %{$dir->idx->{messages}}) {
+    my $r = $dir->idx->{messages}{$mid} || next;
+    my $md5 = $r->{md5} // next;
+    next if $have{$md5};
+    delete $dir->idx->{messages}{$mid};
+    log_msg("WARNING: index references missing cur/ message with md5 $md5 for $mid; leaving index record intact.");
+  }
+
+  my $n = rebuild_md5_manifest($dir);
+  log_msg("Verified cur/ integrity and rebuilt .md5 ($n files).");
+}
