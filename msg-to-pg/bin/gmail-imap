@@ -13,6 +13,7 @@ use Nobody::JSON;
 use MsgDir;
 use Msg;
 use Msg::Builder;
+use PgDb dbname => 'msg_dev';
 use Msg::RawStore qw(save_gmail_raw);
 use Nobody::JSON qw(json);
 use Mail::IMAPClient;

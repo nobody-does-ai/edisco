@@ -1,0 +1,4 @@
+#!/bin/bash
+
+printf PGDATABASE=msg_dev psql -c 'alter table %s owner to nn'
+ sec kind inv

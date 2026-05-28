@@ -2,6 +2,7 @@
 use lib::dot;
 use common::sense;
 use Nobody::Util;
+use PgDb dbname => 'msg_dev';
 use Msg::RawStore qw(ensure_raw_tables save_jsonl_line save_xmll_file save_xmll_line);
 
 sub main {

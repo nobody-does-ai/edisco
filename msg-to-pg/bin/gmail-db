@@ -7,6 +7,7 @@ use Nobody::Util;
 use MsgDir;
 use Msg::Msg;
 use Msg::Builder;
+use PgDb dbname => 'msg_dev';
 use Msg::RawStore qw(save_gmail_raw);
 BEGIN {
   local(@_) = "$Dir";

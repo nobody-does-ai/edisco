@@ -1,12 +1,10 @@
 #!/usr/bin/env perl
-# sms-to-maildir -- convert SMS Backup & Restore XML to a plain-text Maildir
+# smsbu-db -- import SMS Backup & Restore XML into raw storage
 #
 # Filters to messages involving the wanted area codes (default: 734, 603).
-# Phone numbers are normalized to bare 10 digits (NPA-NXX-XXXX, no punctuation)
-# and become user@sms.org addresses.
-# All output is plain RFC 2822 -- no MIME, no inline base64.
-# Binary attachments are decoded to smsdir/inc/<md5>.<ext> (content-addressed;
-# duplicates are hard-linked) and referenced via X-Attachment: headers.
+# Phone numbers are normalized to bare 10 digits (NPA-NXX-XXXX, no
+# punctuation). Archive JSONL stays under sms/, MMS attachments stay under
+# sms/inc, and raw XML-line records go to Postgres through Msg::RawStore.
 #
 # Configuration -- edit %opt to change behaviour:
 
@@ -18,6 +16,7 @@ use XML::LibXML::Simple qw(XMLin);
 use POSIX qw(strftime);
 use Nobody::JSON qw(json jsonl);
 use Msg::Builder qw(process_parts);
+use PgDb dbname => 'msg_dev';
 use Msg::RawStore qw(save_xmll_document);
 our(%norm,%opt,%filt);
 INIT {
