@@ -1,0 +1,249 @@
+#!/usr/bin/env perl
+use v5.36;
+
+use AnyEvent;
+use Curses ();
+use Curses::UI::AnyEvent;
+use Errno qw(EAGAIN EWOULDBLOCK EINTR);
+use Fcntl qw(F_GETFL F_SETFL O_ACCMODE O_NONBLOCK O_RDONLY O_RDWR);
+use POSIX qw(LC_ALL setlocale);
+
+if (grep { $_ eq '--help' || $_ eq '-h' } @ARGV) {
+  print STDERR "usage: $0 [--include-tty]\n";
+  exit 0;
+}
+
+my @unknown = grep { $_ ne '--include-tty' } @ARGV;
+die "unknown argument(s): @unknown\n" if @unknown;
+
+my $include_tty = grep { $_ eq '--include-tty' } @ARGV;
+
+sub open_fds() {
+  if (opendir(my $dh, "/proc/$$/fd")) {
+    my $dir_fd = fileno($dh);
+    my @fds = sort { $a <=> $b }
+      grep { /\A\d+\z/ && $_ != $dir_fd }
+      readdir($dh);
+    closedir($dh);
+    return @fds;
+  }
+
+  my $max_fd = eval { require POSIX; POSIX::sysconf(POSIX::_SC_OPEN_MAX()) } || 256;
+  return grep { open(my $fh, '<&', $_) } 0 .. $max_fd - 1;
+}
+
+sub readable($fh) {
+  my $flags = fcntl($fh, F_GETFL, 0);
+  return 0 unless defined $flags;
+
+  my $access = $flags & O_ACCMODE;
+  return $access == O_RDONLY || $access == O_RDWR;
+}
+
+sub inherited_readers($include_tty) {
+  my @readers;
+
+  for my $fd (open_fds()) {
+    open(my $fh, '<&', $fd) or next;
+    next unless readable($fh);
+    next if !$include_tty && -t $fh;
+
+    my $flags = fcntl($fh, F_GETFL, 0);
+    fcntl($fh, F_SETFL, $flags | O_NONBLOCK) if defined $flags;
+
+    push @readers, {
+      fd     => $fd,
+      fh     => $fh,
+      label  => fd_label($fd),
+      buf    => '',
+      line   => '',
+      status => 'open',
+    };
+  }
+
+  return @readers;
+}
+
+sub fd_label($fd) {
+  my $target = readlink("/proc/$$/fd/$fd");
+  return defined $target ? "fd $fd $target" : "fd $fd";
+}
+
+sub start_ui() {
+  open(STDIN,  '<', '/dev/tty') or die "open /dev/tty for stdin: $!\n";
+  open(STDOUT, '>', '/dev/tty') or die "open /dev/tty for stdout: $!\n";
+
+  setlocale(LC_ALL, '');
+  return Curses::UI::AnyEvent->new(
+    -clear_on_exit => 1,
+    -compat        => 1,
+  );
+}
+
+sub scrub($text) {
+  $text =~ s/\r//g;
+  $text =~ s/\t/  /g;
+  $text =~ s/[\x00-\x1f\x7f]/./g;
+  return $text;
+}
+
+sub fit($text, $width) {
+  return '' if $width <= 0;
+  $text = scrub($text);
+  return substr($text, 0, $width);
+}
+
+sub take_lines($reader) {
+  my @lines;
+
+  while ($reader->{buf} =~ s/\A([^\n]*)(?:\n)//) {
+    push @lines, $1;
+  }
+
+  return @lines;
+}
+
+sub read_ready($reader) {
+  my $bytes = sysread($reader->{fh}, my $chunk, 8192);
+
+  if (!defined $bytes) {
+    return if $! == EAGAIN || $! == EWOULDBLOCK || $! == EINTR;
+    $reader->{status} = "read error: $!";
+    return;
+  }
+
+  if ($bytes == 0) {
+    $reader->{line} = $reader->{buf} if length $reader->{buf};
+    $reader->{buf} = '';
+    $reader->{status} = 'eof';
+    return;
+  }
+
+  $reader->{buf} .= $chunk;
+  my @lines = take_lines($reader);
+  $reader->{line} = $lines[-1] if @lines;
+}
+
+sub screen_shape() {
+  my $rows = Curses::LINES();
+  my $cols = Curses::COLS();
+  return (
+    $rows > 0 ? $rows : 24,
+    $cols > 1 ? $cols - 1 : $cols,
+  );
+}
+
+sub label_width($readers) {
+  my $width = 0;
+  for my $reader ($readers->@*) {
+    my $len = length $reader->{label};
+    $width = $len if $len > $width;
+  }
+  return $width > 24 ? 24 : $width;
+}
+
+sub reader_text($reader, $label_width, $draw_cols) {
+  my $label = fit(sprintf("%-*s", $label_width, $reader->{label}), $label_width);
+  my $prefix = sprintf("%s | ", $label);
+  my $line_width = $draw_cols - length($prefix);
+  my $text = $reader->{status} eq 'eof' && !length $reader->{line}
+    ? '[closed]'
+    : $reader->{line};
+
+  return fit($prefix . fit($text, $line_width), $draw_cols);
+}
+
+sub footer_text($readers, $visible_rows) {
+  my $hidden = $readers->@* - $visible_rows;
+  my $status = $hidden > 0
+    ? "$hidden descriptor(s) hidden; resize terminal to see more"
+    : scalar($readers->@*) . " descriptor(s)";
+  return "$status | q quits";
+}
+
+sub build_widgets($cui, $readers) {
+  my ($rows, $draw_cols) = screen_shape();
+  my $visible_rows = $rows > 1 ? $rows - 1 : $rows;
+  my $label_width = label_width($readers);
+
+  my $win = $cui->add(
+    'fd_window', 'Window',
+    -x      => 0,
+    -y      => 0,
+    -width  => $draw_cols,
+    -height => $rows,
+    -border => 0,
+  );
+
+  for my $row (0 .. $visible_rows - 1) {
+    last if $row >= $readers->@*;
+    my $reader = $readers->[$row];
+    $reader->{widget} = $win->add(
+      "fd_$row", 'Label',
+      -x      => 0,
+      -y      => $row,
+      -width  => $draw_cols,
+      -height => 1,
+      -text   => reader_text($reader, $label_width, $draw_cols),
+    );
+  }
+
+  my $footer = $win->add(
+    'footer', 'Label',
+    -x      => 0,
+    -y      => $rows > 1 ? $rows - 1 : 0,
+    -width  => $draw_cols,
+    -height => 1,
+    -text   => fit(footer_text($readers, $visible_rows), $draw_cols),
+  );
+
+  $win->focus();
+  return ($label_width, $draw_cols, $footer);
+}
+
+sub update_reader_widget($reader, $label_width, $draw_cols) {
+  return unless $reader->{widget};
+  $reader->{widget}->text(reader_text($reader, $label_width, $draw_cols));
+  $reader->{widget}->draw();
+}
+
+sub main() {
+  my @readers = inherited_readers($include_tty);
+  my $cui = start_ui();
+  my ($label_width, $draw_cols, $footer) = build_widgets($cui, \@readers);
+
+  my @watchers;
+  my $active = scalar @readers;
+  my $exit_timer;
+
+  my $maybe_exit = sub {
+    return if $active > 0 || defined $exit_timer;
+    $footer->text(fit('all descriptors closed | q quits', $draw_cols));
+    $footer->draw();
+    $exit_timer = AE::timer 0.75, 0, sub { $cui->mainloopExit() };
+  };
+
+  $cui->set_binding(sub { $cui->mainloopExit() }, 'q');
+  $cui->set_binding(sub { $cui->mainloopExit() }, 'Q');
+
+  push @watchers, AE::signal INT  => sub { $cui->mainloopExit() };
+  push @watchers, AE::signal TERM => sub { $cui->mainloopExit() };
+
+  for my $reader (@readers) {
+    $reader->{watcher} = AE::io $reader->{fh}, 0, sub {
+      read_ready($reader);
+      update_reader_widget($reader, $label_width, $draw_cols);
+
+      if ($reader->{status} ne 'open') {
+        undef $reader->{watcher};
+        --$active;
+        $maybe_exit->();
+      }
+    };
+  }
+
+  $maybe_exit->();
+  $cui->mainloop();
+}
+
+main();
