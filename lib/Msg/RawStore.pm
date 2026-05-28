@@ -23,6 +23,39 @@ sub ensure_raw_tables {
 
   my $dbh = PgDb->dbh;
   $dbh->do(q{
+    create or replace function raw_ignore_md5_collision()
+    returns trigger
+    language plpgsql
+    as $$
+    declare
+      col name := TG_ARGV[0];
+      val text;
+      hit integer;
+    begin
+      val := to_jsonb(NEW) ->> col::text;
+      perform pg_advisory_xact_lock(
+        hashtext(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME),
+        hashtext(md5(val))
+      );
+
+      execute format(
+        'select 1 from %I.%I where md5(%I) = md5($1) limit 1',
+        TG_TABLE_SCHEMA,
+        TG_TABLE_NAME,
+        col
+      )
+      into hit
+      using val;
+
+      if hit is not null then
+        return null;
+      end if;
+
+      return NEW;
+    end
+    $$;
+  });
+  $dbh->do(q{
     create table jsonl (
       jsonl text not null
     )
@@ -40,9 +73,26 @@ sub ensure_raw_tables {
     create unique index xmll_md5_idx
       on xmll (md5(xmll))
   }) unless _relation_exists('xmll_md5_idx');
+  _ensure_ignore_trigger(jsonl => 'jsonl');
+  _ensure_ignore_trigger(xmll => 'xmll');
 
   $done = 1;
   return 1;
+}
+
+sub _ensure_ignore_trigger {
+  die "_ensure_ignore_trigger(table, column)" unless @_ == 2;
+  my ($table, $column) = @_;
+  my $dbh = PgDb->dbh;
+  my $trigger = "${table}_ignore_md5_collision";
+
+  $dbh->do("drop trigger if exists $trigger on $table");
+  $dbh->do(qq{
+    create trigger $trigger
+      before insert on $table
+      for each row
+      execute function raw_ignore_md5_collision('$column')
+  });
 }
 
 sub _relation_exists {
@@ -116,7 +166,7 @@ sub _insert_text {
   state %sth;
   my $key = "$table.$column";
   $sth{$key} //= PgDb->dbh->prepare(
-    "insert into $table ($column) values (?) on conflict do nothing"
+    "insert into $table ($column) values (?)"
   );
   $sth{$key}->execute($text);
   return 0 + $sth{$key}->rows;

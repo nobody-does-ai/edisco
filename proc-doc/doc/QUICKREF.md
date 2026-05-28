@@ -12,6 +12,12 @@ ppdf-split -o page-%03d.pdf document.pdf
 ppdf-unite -o combined.pdf file1.pdf file2.pdf file3.pdf
 ```
 
+### Print PDF to PDF
+```bash
+pdf-to-pdf filing.pdf
+# original is kept as filing.<serdate>.pdf
+```
+
 ### Split, remove pages, recombine
 ```bash
 # Split

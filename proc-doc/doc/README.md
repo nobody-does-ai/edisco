@@ -96,6 +96,23 @@ ls *.pdf | ppdf-unite -o combined.pdf
 ppdf-split -o page-%03d.pdf original.pdf | ppdf-unite -o reconstructed.pdf
 ```
 
+### pdf-to-pdf
+
+Print a PDF back to PDF through Ghostscript, replacing the original with the newly printed file and preserving the original as `base.<serdate>.pdf`.
+
+**Usage:**
+```bash
+pdf-to-pdf [--force] file.pdf ...
+```
+
+**Example:**
+```bash
+# Rewrites filing.pdf and keeps the original as filing.20260528-104740.pdf
+pdf-to-pdf filing.pdf
+```
+
+If the generated backup filename already exists, the command fails unless `--force` is supplied.
+
 ## Workflows
 
 ### Split, Filter, Recombine

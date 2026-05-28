@@ -5,13 +5,49 @@ use Carp::Always;
 use Nobody::Util;
 use common::sense;
 use vars qw(%opt);
+our($dsn,$dbh);
+sub import {
+  my ($class, @args) = @_;
+  return unless @args;
+
+  my %arg;
+  if (@args == 1) {
+    %arg = (dbname => $args[0]);
+  } elsif (@args % 2 == 0) {
+    %arg = @args;
+  } else {
+    die "usage: use PgDb [dbname => NAME | dsn => DSN]\n";
+  }
+
+  my $dbname = delete $arg{dbname};
+  my $new_dsn = delete $arg{dsn};
+  die "unknown PgDb import option(s): " . join(", ", sort keys %arg) . "\n"
+    if keys %arg;
+  die "PgDb import accepts dbname or dsn, not both\n"
+    if defined($dbname) && defined($new_dsn);
+
+  $new_dsn = "dbi:Pg:dbname=$dbname" if defined $dbname;
+  set_dsn($new_dsn) if defined $new_dsn;
+}
+
+sub set_dsn {
+  shift if safe_isa($_[0], "PgDb");
+  die "set_dsn(dsn)" unless @_ == 1;
+  my ($new_dsn) = @_;
+  die "dsn required\n" unless defined($new_dsn) && length($new_dsn);
+  die "cannot change PgDb dsn after connecting\n"
+    if defined($dbh) && defined($dsn) && $dsn ne $new_dsn;
+  die "conflicting PgDb dsn: $dsn vs $new_dsn\n"
+    if defined($dsn) && $dsn ne $new_dsn;
+  $dsn = $new_dsn;
+  return $dsn;
+}
+
 sub dsn {
-  state($dsn);
   $dsn//= "dbi:Pg:";
   return $dsn;
 }
 sub dbh {
-  state($dsn,$dbh);
   $dbh //= DBI->connect(dsn, "", "", { 
       AutoCommit => 1, 
       RaiseError => 1, 

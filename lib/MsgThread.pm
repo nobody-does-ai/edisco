@@ -3,8 +3,8 @@ use common::sense;
 use Nobody::Util;
 use POSIX qw(strftime);
 use Time::Piece;
-use Msg ();
-use MsgDir ();
+use Msg::Msg ();
+use Msg::Dir ();
 
 require Exporter;
 our @ISA = qw(Exporter);

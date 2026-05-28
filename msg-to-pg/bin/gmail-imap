@@ -11,7 +11,7 @@ use common::sense;
 use Nobody::Util;
 use Nobody::JSON;
 use MsgDir;
-use Msg;
+use Msg::Msg;
 use Msg::Builder;
 use PgDb dbname => 'msg_dev';
 use Msg::RawStore qw(save_gmail_raw);
