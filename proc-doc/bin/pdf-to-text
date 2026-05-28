@@ -1,0 +1,8 @@
+#!/bin/bash
+
+
+for i; do 
+  test ${i%.pdf}.txt -nt $i && continue; 
+  echo $i; 
+  pdftotext $i $i.txt; 
+done
