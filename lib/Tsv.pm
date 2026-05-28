@@ -12,8 +12,8 @@ our($DEBUG)=0;
 my(%word);
 our($s,$c);
 sub new {
-  local($c,@_,$s)=@_;
-  ($s,$c)=ref($c)?({%$c},ref$c):($c,{});
+  my($c,$s)=@_;
+  ($s,$c)=ref($c)?({%$c},ref$c):($s//{},$c);
   bless($s,$c);
   $s;
 };

@@ -4,10 +4,10 @@ STDOUT->autoflush;
 #    BEGIN { use Module::Gather; };
 use common::sense;
 use Nobody::Util;
-use Nobody::JSON qw( jsonl );
 use MsgDir;
-use Msg;
+use Msg::Msg;
 use Msg::Builder;
+use Msg::RawStore qw(save_gmail_raw);
 BEGIN {
   local(@_) = "$Dir";
   s{dir/*$}{} for @_;
@@ -59,17 +59,9 @@ sub main(@) {
   my %uid;
   my $query = qq(TEXT "@");
   $uid{$_}=1 for $imap->search($query);
-  open(STDIN,"<mail.jsonl");
-  while(<STDIN>){
-  };
-  close(STDIN);
-  open(STDIN,"</dev/null");
-  open(STDOUT,">>mail.jsonl");
   for my $uid (keys %uid){
-    my($js)=jsonl->encode([$imap->message_string($uid)]);
-    say "$js";
+    save_gmail_raw($imap->message_string($uid));
   };
-  close(STDOUT);
 };
 sub resolve_pass_entry {
   die "usage: resolve_pass_entry( arg )" unless @_==1;
@@ -131,4 +123,3 @@ sub log_msg {
   my (@loc) = caller(0);
   say $loc[1], ":", $loc[2], ": ", sprintf("[%s] %s", serdate, "@_");
 }
-

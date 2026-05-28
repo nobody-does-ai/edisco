@@ -8,7 +8,7 @@ use List::Util qw(mesh);
 use Path::Tiny;
 our(@ISA)=qw(TsvGroup);
 use vars qw( $d $y $q $p $e );
-use TsvUtil;
+use Tsv::Util;
 use TsvWord;
 
 our($file);

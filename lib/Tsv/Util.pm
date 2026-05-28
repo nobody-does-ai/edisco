@@ -1,4 +1,4 @@
-package TsvUtil;
+package Tsv::Util;
 use Nobody::Util;
 use Scalar::Util qw(blessed);
 use Tsv;
@@ -22,7 +22,7 @@ sub group_text {
   @_=map { @$_ } shift;
   return join(" ", map { $_->text } @_);
 };
-# Salvaged from the older ../lib/TsvUtil.pm line. It depends on helpers and
+# Salvaged from the older utility module. It depends on helpers and
 # column metadata that do not exist in this local branch yet, so keep it out of
 # the active code path until we decide to restore the round-trip TSV writer.
 #
@@ -205,7 +205,10 @@ sub paths {
   @_;
 };
 sub ddx { goto \&eex };
-my(%verbose)={ skip=>0 };
+my %verbose = (
+  skips  => 0,
+  xforms => 0,
+);
 sub gather {
   local(@_)=@_;
   my(%res);
@@ -278,7 +281,7 @@ sub png_to_tsv {
   } else {
     my $oem=1;
     my $oem_name=(qw(legacy lstm legacy+lstm default))[$oem];
-    err("xform $if to $of (tesseract oem=$oem $oem_name)");
+    err("xform $if to $of (tesseract oem=$oem $oem_name)") if $verbose{xforms};
     open(my $tmp,">&STDOUT");
     open(STDOUT,">",$of);
     my @tcmd = (
@@ -305,7 +308,7 @@ sub pdf_to_pgs {
     if(-e $of) {
       err("skip  $if to $of") if $verbose{skips};
     } else {
-      err "xform $if to $of";
+      err("xform $if to $of") if $verbose{xforms};
       $of->parent->mkdir;
       my (@cmd)=( qw(qpdf), $if, qw( --pages .), 1+$pg, '--', $of);
       system(@cmd);
@@ -318,7 +321,7 @@ sub run {
   if(my $pid=fork) {
     my($key);
     while(($key=waitpid(0,0))>1) {
-      say STDERR "$key returned $?";
+      say STDERR "$key returned $?" if $?;
       return if $key==$pid;      
     };
     die "waitpid: $key";
@@ -326,13 +329,10 @@ sub run {
   my($if)=shift;
   my($of)=shift;
   my($tf)=path($of.".tmp");
-  system("ls -l /proc/$$/fd/* >&2");
   open(STDOUT,">",$tf);
   local(@_)=@_;
   for(@_) {
-    eex($_);
     $_=eval $_ if m{^\$};
-    eex($_);
   };
   system(@_);
   if($?) {

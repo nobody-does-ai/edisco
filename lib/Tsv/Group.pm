@@ -1,7 +1,7 @@
 package TsvGroup;
 use common::sense;
 use Tsv;
-use TsvUtil qw(tsv_parse);
+use Tsv::Util qw(tsv_parse);
 use Nobody::Util;
 our(@ISA)=qw(Tsv);
 sub new {

@@ -5,7 +5,7 @@ use Digest::MD5 qw(md5_hex);
 use Email::MIME;
 use MIME::Base64 qw(decode_base64);
 use POSIX qw(strftime);
-use Msg ();
+use Msg::Msg ();
 
 require Exporter;
 our @ISA = qw(Exporter);

@@ -13,7 +13,7 @@ use TsvFile;
 use TsvGroup;
 use TsvRect;
 use TsvWord;
-use TsvUtil;
+use Tsv::Util;
 use autodie;
 use common::sense;
 use feature qw(state);

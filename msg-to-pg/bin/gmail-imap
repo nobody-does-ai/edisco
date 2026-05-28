@@ -1,20 +1,25 @@
 #!/usr/bin/env perl
+use FindBin qw($Dir);
+use Path::Tiny qw(path);
+BEGIN {
+  chdir(path($Dir)->parent);
+  system("pwd");
+};
 use lib::dot;
 #    BEGIN { use Module::Gather; };
 use common::sense;
 use Nobody::Util;
+use Nobody::JSON;
 use MsgDir;
 use Msg;
 use Msg::Builder;
-BEGIN {
-  local(@_) = "$Dir";
-  s{dir/*$}{} for @_;
-};
+use Msg::RawStore qw(save_gmail_raw);
 use Nobody::JSON qw(json);
 use Mail::IMAPClient;
 use IO::Socket::SSL;
 use Carp::Always;
 push(@ARGV, qw( gmail/rich.freeman.paul gmail/rich.freeman.paul.mpc )) unless @ARGV;
+#push(@ARGV, qw( gmail/rich.freeman.paul )) unless @ARGV;
 sub main(@);
 main($_) for (@ARGV);
 sub main(@) {
@@ -66,6 +71,7 @@ sub main(@) {
 
   for my $uid (@todo_uids) {
     my $raw=$imap->message_string($uid);
+    save_gmail_raw($raw);
     my $msg = Msg::Builder->from_mime($raw, $dir->inc);
     $msg->msgdir($dir);
     my $mid = $msg->message_id;

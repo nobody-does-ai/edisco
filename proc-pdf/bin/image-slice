@@ -6,7 +6,7 @@ $|++;
 use common::sense;
 use autodie;
 use Nobody::Util;
-use TsvUtil;
+use Tsv::Util;
 use TsvFile;
 use GD ;
 use GD::Image;

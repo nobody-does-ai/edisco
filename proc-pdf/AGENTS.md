@@ -37,6 +37,30 @@ There is no formal `prove`/`Test::More` suite in this repo yet. Use command-leve
 
 When changing SQL/data flows, run `bin/regen-db` and verify generated SQL diffs are intentional.
 
+## Key Tool: tsv-face
+
+`bin/tsv-face` produces a **facing-pages comparison PDF**: for each TSV file, the original PDF page is rendered on the left and a synthetic re-rendering of the TSV word data is placed on the right, so you can visually verify that OCR extraction matches the source.
+
+**How it works:**
+
+1. Loads each `.tsv` file and its corresponding PDF from `pdf/<name>.pdf`.
+2. Converts the PDF to PNG via `Tsv::Util::pdf_to_png` (cached in `png/`).
+3. Renders the TSV word data with `Tsv::Draw::draw_tsv_centered`: each word is drawn centered within its bounding-box rectangle at the largest point size that fits.
+4. Font selection is automatic — `font_for_tsv` computes the character aspect ratio (width÷height per char) from the TSV bounding boxes and picks the system font whose aspect ratio best matches, so the re-rendering spatially approximates the original layout.
+5. Places the original PNG and the synthetic rendering side-by-side on a white canvas.
+6. Assembles all canvases into a single PDF with `img2pdf`.
+
+**Usage:**
+```
+tsv-face [-o output.pdf] [--font-dir dir] [--debug-boxes] [--pagesize 11inx8.5in] [--verbose] [file.tsv ...]
+```
+Defaults: reads `tsv/*.tsv` (sorted), outputs `tsv-face.pdf`, landscape letter (`11inx8.5in`).
+
+`--debug-boxes` draws red rectangles around each word's bounding box in the re-rendering.
+`--font-dir` overrides the default font search path (`fon/` beside the script, then system font dirs).
+
+The library entry point is `Tsv::Face::face_pdf(\@files, %opt)` for programmatic use.
+
 ## Commit & Pull Request Guidelines
 Recent history includes short operational commits (`pre-regen`, `post-regen`, `x`). Prefer clearer messages going forward:
 

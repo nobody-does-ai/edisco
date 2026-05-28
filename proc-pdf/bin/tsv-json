@@ -7,7 +7,7 @@ use common::sense;
 use autodie;
 use Nobody::Util;
 use JSON::PP;
-use TsvUtil qw(group_find vert_sort words_merge);
+use Tsv::Util qw(group_find vert_sort words_merge);
 use TsvFile;
 use TsvDoc;
 our(@VERSION) = qw( 0 1 0 );

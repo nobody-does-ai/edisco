@@ -8,7 +8,7 @@ use autodie;
 use Nobody::Util;
 use Nobody::PP;
 our(@VERSION) = qw( 0 1 0 );
-use TsvUtil qw(group_find vert_sort words_merge);
+use Tsv::Util qw(group_find vert_sort words_merge);
 use TsvFile;
 use TsvDoc;
 

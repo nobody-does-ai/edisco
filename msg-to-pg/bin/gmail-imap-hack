@@ -3,8 +3,8 @@ use lib::dot;
 #    BEGIN { use Module::Gather; };
 use common::sense;
 use Nobody::Util;
-use MsgDir;
-use Msg;
+use Msg::Dir;
+use Msg::Msg;
 use Msg::Builder;
 BEGIN {
   local(@_) = "$Dir";
@@ -62,7 +62,7 @@ sub imap() {
 }
 sub log_msg {
   my (@loc) = caller(0);
-  say $loc[1], ":", $loc[2], ": ", sprintf("[%s] %s", serdate, "@_");
+  say STDERR $loc[1], ":", $loc[2], ": ", sprintf("[%s] %s", serdate, "@_");
 }
 sub main(@);
 main(@ARGV);

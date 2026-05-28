@@ -1,0 +1,65 @@
+#!/usr/bin/env perl
+use lib::dot;
+use common::sense;
+use Nobody::Util;
+use Msg::RawStore qw(ensure_raw_tables save_jsonl_line save_xmll_file save_xmll_line);
+
+sub main {
+  ensure_raw_tables();
+  @ARGV = default_inputs() unless @ARGV;
+
+  my ($n_jsonl, $n_xmll) = (0, 0);
+  for my $arg (@ARGV) {
+    for my $file (map { path($_) } glob($arg)) {
+      next unless -f $file;
+      if ($file =~ /[.]jsonl\z/) {
+        $n_jsonl += import_jsonl($file);
+      } elsif ($file =~ /[.]xmll\z/) {
+        $n_xmll += import_xmll($file);
+      } elsif ($file =~ /[.]xml\z/) {
+        $n_xmll += save_xmll_file($file);
+      } else {
+        warn "skip: $file\n";
+      }
+    }
+  }
+
+  say "Done. jsonl=$n_jsonl xmll=$n_xmll";
+}
+
+sub default_inputs {
+  return map { glob($_) } qw(
+    arc/raw.jsonl
+    mail.jsonl
+    sms/*.xmll
+    sms/{sms,calls}-*.xml
+  );
+}
+
+sub import_jsonl {
+  die "import_jsonl(file)" unless @_ == 1;
+  my ($file) = @_;
+  my $saved = 0;
+  my $fh = path($file)->openr;
+  while (my $line = <$fh>) {
+    chomp $line;
+    next unless length $line;
+    $saved += save_jsonl_line($line);
+  }
+  return $saved;
+}
+
+sub import_xmll {
+  die "import_xmll(file)" unless @_ == 1;
+  my ($file) = @_;
+  my $saved = 0;
+  my $fh = path($file)->openr;
+  while (my $line = <$fh>) {
+    chomp $line;
+    next unless length $line;
+    $saved += save_xmll_line($line);
+  }
+  return $saved;
+}
+
+main();

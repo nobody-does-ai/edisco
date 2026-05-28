@@ -2,7 +2,7 @@ package MsgDir;
 use common::sense;
 use Nobody::Util;
 use Nobody::JSON qw(json);
-use Msg ();
+use Msg::Msg ();
 require Exporter;
 our @ISA = qw(Exporter);
 our @EXPORT = qw(write_maildir_message);

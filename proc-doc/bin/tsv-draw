@@ -1,60 +1,39 @@
 #!/usr/bin/perl
 # vim: ts=2 sw=2 ft=perl
-use lib "../lib";
 eval 'exec perl -x -wS $0 ${1+"$@"}'
-if 0;
+  if 0;
 $|++;
-use Nobody::JSON qw(json);
-sub json;
-BEGIN { *json=\&Nobody::JSON::json };
-use common::sense;
-BEGIN {
-  use Nobody::JSON;
-  for ( grep { /json/i } keys %INC ) {
-    say $_, $INC{$_};
-  };
-};
-use Nobody::Util;
 use common::sense;
 use autodie;
-use TsvUtil;
-use TsvFile;
-use GD ;
-use GD::Image;
-use common::sense;
-use GDUtil;
-our(%base);
-use subs qw(re);
-sub between {
-  my($min,$y1,$y2,$max)=@_;
-  return 0 if(max($min,$max)<min($y1,$y2));
-  return 0 if(min($min,$max)>max($y1,$y2));
-  return 1;
-};
+use Getopt::Long qw(GetOptionsFromArray);
+use Path::Tiny;
+use Tsv::Draw qw(draw_tsv_centered tsv);
+our(@VERSION) = qw( 0 1 0 );
 
-sub rows {
-  local(@_)=@_;
-  our(@row);
-  @_=sort { $a->y1 <=> $b->y1 } @_;
-  my(@cnt);
-  my(@wrd);
-  for my $i(keys @_){
-    my($w)=$_[$i];
-    my($y1,$y2)=map { $w->$_->() } qw(y1 y2 );
-    for(my $j=$y1; $j<$y2; $j++) {
-      $cnt[$j]++;
-      $wrd[$i]++;
-    };
-  };
-};
-my($tsv);
-eex("test");
+sub out_path {
+  my($file)=@_;
+  my($p)=path($file);
+  return path("png",$p->basename(".tsv")."-draw.png");
+}
+
 sub main {
-eex("test");
-  @_=sort(glob("tsv/*.tsv"));
-  eex(@_);
-  for(@_){
-    eex(  TsvFile->new({file=>path($_)}) );
+  my(@arg)=@_;
+  my($out,$debug,$font_dir);
+  GetOptionsFromArray(
+    \@arg,
+    'o=s'=>\$out,
+    'font-dir=s'=>\$font_dir,
+    'debug-boxes!'=>\$debug,
+  ) or die "usage: tsv-draw [-o output.png] [--font-dir fon] [--debug-boxes] file.tsv ...\n";
+  @arg=glob("tsv/*.tsv") unless @arg;
+  die "-o requires exactly one input\n" if defined($out) && @arg!=1;
+  for my $file(@arg) {
+    my($tsv)=tsv(path($file));
+    my($of)=defined($out) ? path($out) : out_path($file);
+    my($img,$meta)=draw_tsv_centered($tsv,debug_boxes=>$debug,font_dir=>$font_dir);
+    $of->parent->mkpath;
+    $of->spew_raw($img->png);
+    say STDERR "$file -> $of ($meta->{font})";
   };
-};
-main;
+}
+main(@ARGV) unless caller;

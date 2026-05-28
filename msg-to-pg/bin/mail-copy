@@ -74,25 +74,24 @@ sub main {
 }
 
 sub source_message_files {
-  my ($root) = @_;
-  my @files;
-
-  File::Find::find(
-    {
-      no_chdir => 1,
-      wanted => sub {
-        my $path = path($File::Find::name);
-        return if -d $path;
-        return if $path->basename =~ /^\./;
-        return if is_under($path, $root->child('inc'));
-        return if is_under($path, $root->child('tmp'));
-        return if $path->basename eq 'index.json';
-        return unless $path->basename =~ /\.eml\z/i;
-        push @files, $path;
-      },
-    },
-    "$root",
-  );
+  my @files=grep { m{[.]eml$} } find(shift);
+  
+#      File::Find::find(
+#        {
+#          no_chdir => 1,
+#          wanted => sub {
+#            my $path = path($File::Find::name);
+#            return if -d $path;
+#            return if $path->basename =~ /^\./;
+#            return if is_under($path, $root->child('inc'));
+#            return if is_under($path, $root->child('tmp'));
+#            return if $path->basename eq 'index.json';
+#            return unless $path->basename =~ /\.eml\z/i;
+#            push @files, $path;
+#          },
+#        },
+#        "$root",
+#      );
 
   return sort @files;
 }

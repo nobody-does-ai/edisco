@@ -18,6 +18,7 @@ use XML::LibXML::Simple qw(XMLin);
 use POSIX qw(strftime);
 use Nobody::JSON qw(json jsonl);
 use Msg::Builder qw(process_parts);
+use Msg::RawStore qw(save_xmll_document);
 our(%norm,%opt,%filt);
 INIT {
   *opt=json->decode(qx(pass sms-import));
@@ -100,6 +101,7 @@ sub main {
   STDOUT->autoflush;
   my $max_date = time + 86400*365;
   my $incdir   = path("sms/inc");
+  my $parser   = XML::LibXML->new(huge => 1);
   $incdir->mkpath;
 
   for my $infile (glob('sms/{sms,calls}-*.xml')) {
@@ -108,13 +110,15 @@ sub main {
     (my $base      = $xml_path->basename) =~ s/\.xml$//;
     my $jsonl_path = $xml_path->parent->child("$base.jsonl");
     my $xml_md5    = md5_hex($xml_path->slurp_raw);
+    my $doc        = $parser->parse_file($xml_path);
+    my $n_xmll     = save_xmll_document($doc);
 
     if ($jsonl_path->exists) {
       my $fh  = $jsonl_path->openr;
       my $hdr = eval { json->decode(scalar <$fh>) } // {};
       close $fh;
       if (($hdr->{md5} // '') eq $xml_md5) {
-        say "skip: $infile";
+        say "skip: $infile xmll=$n_xmll";
         next;
       }
       say "regen: $infile";
@@ -122,8 +126,6 @@ sub main {
       say "new: $infile";
     }
 
-    my $parser = XML::LibXML->new(huge => 1);
-    my $doc    = $parser->parse_file($xml_path);
     my $data   = XMLin(
       $doc,
       KeepRoot   => 1,
