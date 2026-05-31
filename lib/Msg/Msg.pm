@@ -132,13 +132,31 @@ sub save {
 sub coerce_msgdir {
     my ($msgdir) = @_;
     return undef unless defined $msgdir;
-    return $msgdir if safe_isa($msgdir, 'MsgDir');
+    return $msgdir if safe_isa($msgdir, 'Msg::Dir');
 
-    require MsgDir;
-    return MsgDir->new($msgdir) if ref($msgdir) eq 'HASH';
-    return MsgDir->new(maildir => $msgdir)
+    require Msg::Dir;
+    return Msg::Dir->new($msgdir) if ref($msgdir) eq 'HASH';
+    return Msg::Dir->new(maildir => $msgdir)
         if !ref($msgdir) || safe_isa($msgdir, 'Path::Tiny');
-    die "msgdir must be a MsgDir, maildir path, or MsgDir constructor hash";
+    die "msgdir must be a Msg::Dir, maildir path, or Msg::Dir constructor hash";
+}
+
+sub all_headers {
+  my ($self) = @_;
+  my $raw = $self->{raw};
+  my ($hdr) = $raw =~ /\A(.*?\r?\n)\r?\n/s;
+  $hdr //= $raw;
+  $hdr =~ s/\r?\n([ \t])/$1/g;  # unfold continuations
+  my @pairs;
+  while ($hdr =~ /^([^:\r\n]+):\s*(.*?)\s*$/mg) {
+    push @pairs, [ lc($1), $2 ];
+  }
+  return \@pairs;
+}
+
+sub body_lines {
+  my ($self) = @_;
+  return [ split /\n/, $self->body ];
 }
 
 sub parse_headers {

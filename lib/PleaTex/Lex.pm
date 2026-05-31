@@ -30,7 +30,7 @@ sub _slurp_source {
   $self->{cases} = [ split ' ', $1 ];
   shift @lines;
   if (defined(my $case = $self->{case})) {
-    my $dir = $self->{cap_dir} or die "@cases requires cap_dir\n";
+    my $dir = path("cap");
     my $cap = $dir->child("$case.md");
     die "$cap: caption not found\n" unless -e "$cap";
     push @out, map { s/\r$//r } split /\n/, $cap->slurp_utf8, -1;

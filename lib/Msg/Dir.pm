@@ -1,4 +1,4 @@
-package MsgDir;
+package Msg::Dir;
 use common::sense;
 use Nobody::Util;
 use Nobody::JSON qw(json);
@@ -32,7 +32,7 @@ sub idx_file { shift->child('index.json') }
 
 sub msg {
   my ($self, $raw, @opts) = @_;
-  return Msg->new($raw, @opts, msgdir => $self);
+  return Msg::Msg->new($raw, @opts, msgdir => $self);
 }
 
 sub message_files {
@@ -129,7 +129,7 @@ sub drop_message_by_mid {
 
 sub drop_messages_by_md5_filename {
   my ($self, $filename) = @_;
-  my $md5 = Msg::md5_from_filename($filename) // return;
+  my $md5 = Msg::Msg::md5_from_filename($filename) // return;
   for my $mid (keys %{$self->idx->{messages}}) {
     my $r = $self->idx->{messages}{$mid} || next;
     next unless defined $r->{md5} && $r->{md5} eq $md5;
@@ -146,7 +146,7 @@ sub write_maildir_message {
   my ($self, @rest) = @_;
 
   if (!ref($self)) {
-    my $maildir = MsgDir->new(maildir => $self);
+    my $maildir = Msg::Dir->new(maildir => $self);
     return $maildir->write_maildir_message(@rest);
   }
 
@@ -155,7 +155,7 @@ sub write_maildir_message {
 
   my ($filename, $bytes) = @rest == 2 ? @rest : (undef, $rest[0]);
   die "message bytes required" unless defined $bytes;
-  $bytes = Msg::as_octets($bytes);
+  $bytes = Msg::Msg::as_octets($bytes);
   $filename //= $self->msg($bytes)->filename;
 
   my $tmp = $self->tmp($filename);

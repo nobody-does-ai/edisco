@@ -16,7 +16,7 @@ sub from_mime {
     my ($class, $raw, $inc) = @_;
     $inc->mkpath unless -d $inc or !defined $inc;
     confess("raw not defined") unless defined $raw;
-    my $email = Email::MIME->new(Msg::as_octets($raw));
+    my $email = Email::MIME->new(Msg::Msg::as_octets($raw));
     my $body  = '';
     my @att_files;
 
@@ -42,7 +42,7 @@ sub from_mime {
     $hdrs =~ s/\r?\n\z//;
     $hdrs .= "\nX-Attachment: $_" for @att_files;
 
-    return Msg->new(join("\n", $hdrs, "", $body));
+    return Msg::Msg->new(join("\n", $hdrs, "", $body));
 }
 
 # Build a Msg from a cleaned SMS data hash.
@@ -71,7 +71,7 @@ sub from_sms {
         $to   = $norm;
     }
 
-    return Msg->new(emit_email(
+    return Msg::Msg->new(emit_email(
         from    => $from,
         to      => $to,
         date    => epoch_to_rfc2822($date),
@@ -119,7 +119,7 @@ sub from_mms {
     }
     $cc = join(', ', @others[1..$#others]) if @others > 1;
 
-    return Msg->new(emit_email(
+    return Msg::Msg->new(emit_email(
         from    => $from,
         to      => $to,
         (defined $cc ? (cc => $cc) : ()),

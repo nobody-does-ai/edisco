@@ -81,7 +81,7 @@ END {
 };
 sub main(@) {
   $DB::single=1;
-  my $dir = MsgDir->new();
+  my $dir = Msg::Dir->new();
   my $idx = $dir->idx;
 
   my $imap = imap();

@@ -10,7 +10,7 @@ use lib::dot;
 use common::sense;
 use Nobody::Util;
 use Nobody::JSON;
-use MsgDir;
+use Msg::Dir;
 use Msg::Msg;
 use Msg::Builder;
 use PgDb dbname => 'msg_dev';
@@ -27,7 +27,7 @@ sub main(@) {
   my $pass_entry = resolve_pass_entry(splice(@_,rand(@_),1));
   my $config = load_account_config($pass_entry);
 
-  my $dir = MsgDir->new($config);
+  my $dir = Msg::Dir->new($config);
   my $idx = $dir->idx;
 
   my $imap = imap($config);
@@ -260,7 +260,7 @@ sub clean_maildir_cur {
 
   my %have;
   for my $p (grep { -f $_ && $_->basename !~ /^\./ } $cur_dir->children) {
-    my $md5 = Msg::md5_from_filename($p->basename) // next;
+    my $md5 = Msg::Msg::md5_from_filename($p->basename) // next;
     $have{$md5} = $p->basename;
   }
   for my $mid (keys %{$dir->idx->{messages}}) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 use common::sense;
-use MsgThread qw(format_thread);
+use Msg::Thread qw(format_thread);
 
 unless (@ARGV) {
   say STDERR "usage: $0 MSGDIR [MSGDIR ...]";

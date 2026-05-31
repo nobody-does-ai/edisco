@@ -1,4 +1,4 @@
-package MsgThread;
+package Msg::Thread;
 use common::sense;
 use Nobody::Util;
 use POSIX qw(strftime);
@@ -45,7 +45,7 @@ sub records_from_item {
     return record_for_msg($item);
   }
 
-  if (safe_isa($item, 'MsgDir')) {
+  if (safe_isa($item, 'Msg::Dir')) {
     my @records;
     for my $path ($item->message_files) {
       my $msg = eval { $item->msg($path) };
@@ -63,21 +63,23 @@ sub records_from_item {
   }
 
   if (!ref($item) || safe_isa($item, 'Path::Tiny')) {
-    return records_from_item(MsgDir->new(maildir => $item));
+    return records_from_item(Msg::Dir->new(maildir => $item));
   }
 
-  die "thread formatter expects Msg, MsgDir, path, or arrayref";
+  die "thread formatter expects Msg, Msg::Dir, path, or arrayref";
 }
 
 sub record_for_msg {
   my ($msg, $path) = @_;
   my $key = defined($path) ? "$path" : $msg->filename;
-  return {
+  my $msg = {
     msg   => $msg,
     path  => $path,
     key   => $key,
     epoch => record_epoch($msg, $path),
   };
+  eex($msg);
+  return $msg;
 }
 
 sub record_epoch {

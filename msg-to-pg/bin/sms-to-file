@@ -1,0 +1,171 @@
+#!/usr/bin/env perl
+# sms-to-maildir -- convert SMS Backup & Restore XML to a plain-text Maildir
+#
+# Filters to messages involving the wanted area codes (default: 734, 603).
+# Phone numbers are normalized to bare 10 digits (NPA-NXX-XXXX, no punctuation)
+# and become user@sms.org addresses.
+# All output is plain RFC 2822 -- no MIME, no inline base64.
+# Binary attachments are decoded to smsdir/inc/<md5>.<ext> (content-addressed;
+# duplicates are hard-linked) and referenced via X-Attachment: headers.
+#
+# Configuration -- edit %opt to change behaviour:
+
+use common::sense;
+use Nobody::Util;
+use Carp::Always;
+use Digest::MD5 qw(md5_hex);
+use XML::LibXML::Simple qw(XMLin);
+use POSIX qw(strftime);
+use Nobody::JSON qw(json jsonl);
+use Msg::Builder qw(process_parts);
+use Msg::RawStore qw(save_xmll_document);
+our(%norm,%opt,%filt);
+INIT {
+  *opt=json->decode(qx(pass sms-import));
+  %filt=(%{$opt{filt}},%{$opt{me}});
+}
+
+sub normalize {
+  # Collapse any phone number to bare 10 digits.
+  # Handles: +16035551234  16035551234  (603)555-1234  603.555.1234  etc.
+  local($_)=shift;
+  return undef if m{[A-Za-z]};
+  my($i)="$_";
+  my @nums=split(m{~});
+  for(@nums){
+    s/[^\d]//g;          # strip everything non-digit
+    s/^1(\d{10})$/$1/;   # strip leading country code 1 if present
+    $_=undef unless length==10;
+    $_=undef unless $filt{$_};
+  };
+  @nums=sort grep { defined } @nums;
+  eex({i=>$i,o=>\@nums});
+  $norm{$i}=\@nums;
+  return @nums ? \@nums : undef;
+}
+END {
+  eex(\%norm);
+};
+my(%num);
+our(%obj,@obj,@typ,%dead);
+INIT {
+  $dead{$_}=1 for qw( tr_id readable_date subscription_component_name creator ct_l );
+};
+sub clean {
+  state(%addr);
+  local($_)=shift;
+  local(*obj)=$_;
+  local(@typ)=(@typ,ref);
+#      say STDERR __FILE__,":",__LINE__,":@typ";
+  my($key);
+  if(ref eq 'HASH') {
+    for $key(keys %obj) {
+      #          eex({$key=>"$obj{$key}"});
+      if($dead{$key}){
+        delete $obj{$key};
+        next;
+      };
+      if($key eq "address"){
+        $obj{$key}=normalize($obj{$key});
+        delete $obj{$key} unless defined $obj{$key};
+        next;
+      };
+      if($key eq "addrs"){
+        delete $obj{$key};
+        next;
+      };
+      unless(defined($obj{$key}=clean($obj{$key}))) {
+        delete $obj{$key};
+      };
+    }
+  } elsif (ref eq 'ARRAY') {
+    for $key(keys @obj){
+      unless(defined($obj[$key]=clean($obj[$key]))){
+        delete $obj[$key];
+      };
+    };
+  } elsif($_ eq 'null' or $_ eq '(Unknown)') {
+    return undef;
+  } else {
+    return $_;
+  };
+  return $_;
+};
+our(%addr);
+END {
+  eex(\%addr);
+};
+sub main {
+  open(STDERR,">&STDOUT");
+  STDERR->autoflush;
+  STDOUT->autoflush;
+  my $max_date = time + 86400*365;
+  my $incdir   = path("sms/inc");
+  my $parser   = XML::LibXML->new(huge => 1);
+  $incdir->mkpath;
+
+  for my $infile (glob('sms/{sms,calls}-*.xml')) {
+    eex($infile);
+    my $xml_path   = path($infile)->realpath;
+    (my $base      = $xml_path->basename) =~ s/\.xml$//;
+    my $jsonl_path = $xml_path->parent->child("$base.jsonl");
+    my $xml_md5    = md5_hex($xml_path->slurp_raw);
+    my $doc        = $parser->parse_file($xml_path);
+    my $n_xmll     = save_xmll_document($doc);
+
+    if ($jsonl_path->exists) {
+      my $fh  = $jsonl_path->openr;
+      my $hdr = eval { json->decode(scalar <$fh>) } // {};
+      close $fh;
+      if (($hdr->{md5} // '') eq $xml_md5) {
+        say "skip: $infile xmll=$n_xmll";
+        next;
+      }
+      say "regen: $infile";
+    } else {
+      say "new: $infile";
+    }
+
+    my $data   = XMLin(
+      $doc,
+      KeepRoot   => 1,
+      KeyAttr    => [],
+      ForceArray => [qw( sms mms part addr parts addrs )],
+    );
+
+    my @lines = (jsonl->encode({md5 => $xml_md5}));
+
+    if (substr($base, 0, 1) eq 'c') {
+      for (@{$data->{calls}{call}}) {
+        $_ = clean($_);
+        next unless defined;
+        next unless grep { $opt{filt}{$_} && !$opt{me}{$_} } @{$_->{address} // []};
+        $_->{date} = int($_->{date}/1000) if $_->{date} > $max_date;
+        my $j = jsonl->encode({date=>serdate($_->{date}),ct=>"call",data=>$_});
+        push @lines, $j unless length($j) > 100000000;
+      }
+    } else {
+      for my $type (qw(sms mms)) {
+        for (@{$data->{smses}{$type}}) {
+          $_ = clean($_);
+          next unless defined;
+          next unless grep { $opt{filt}{$_} && !$opt{me}{$_} } @{$_->{address} // []};
+          $_->{date} = int($_->{date}/1000) if $_->{date} > $max_date;
+          if ($type eq 'mms') {
+            my ($body, $att) = process_parts(delete($_->{parts}), $incdir);
+            $_->{body}        = $body if $body ne '';
+            $_->{attachments} = $att  if @$att;
+          }
+          my $j = jsonl->encode({a=>serdate($_->{date}),b=>$type,data=>$_});
+          push @lines, $j unless length($j) > 100000000;
+        }
+      }
+    }
+
+    my $tmp = path("$jsonl_path.new");
+    $tmp->spew(join("\n", @lines) . "\n");
+    $tmp->move($jsonl_path);
+    say "wrote ", scalar(@lines)-1, " msgs to $jsonl_path";
+  }
+}
+main();

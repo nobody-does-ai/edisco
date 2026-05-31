@@ -3,7 +3,7 @@ use common::sense;
 use autodie;
 use File::Find ();
 use Msg;
-use MsgDir;
+use Msg::Dir;
 use Nobody::Util;
 
 main(@ARGV);
@@ -14,7 +14,7 @@ sub main {
 
   die "source maildir not found: $src_root\n" unless -d $src_root;
 
-  my $dst = MsgDir->new(maildir => $dst_root);
+  my $dst = Msg::Dir->new(maildir => $dst_root);
   my @msg_files = source_message_files($src_root);
   my $inc_index = source_inc_index($src_root);
   my %wanted_inc;

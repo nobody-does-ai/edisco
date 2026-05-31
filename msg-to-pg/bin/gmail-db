@@ -4,7 +4,7 @@ STDOUT->autoflush;
 #    BEGIN { use Module::Gather; };
 use common::sense;
 use Nobody::Util;
-use MsgDir;
+use Msg::Dir;
 use Msg::Msg;
 use Msg::Builder;
 use PgDb dbname => 'msg_dev';
@@ -43,7 +43,7 @@ sub main(@) {
   my $pass_entry = resolve_pass_entry(splice(@_,rand(@_),1));
   my $config = load_account_config($pass_entry);
 
-  my $dir = MsgDir->new($config);
+  my $dir = Msg::Dir->new($config);
   my $idx = $dir->idx;
 
   my $imap = imap($config);
