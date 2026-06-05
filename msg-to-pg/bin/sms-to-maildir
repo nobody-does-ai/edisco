@@ -3,6 +3,7 @@
 
 use common::sense;
 use Nobody::Util;
+use lib 'lib';
 use Msg::Dir;
 use Msg::Builder;
 use Nobody::JSON qw(json);
@@ -11,6 +12,7 @@ our %opt;
 *opt = json->decode(qx(pass sms-import));
 
 sub main {
+  system("bin/sms-to-file");
   my $maildir  = Msg::Dir->new(maildir => $opt{maildir});
   eex($maildir);
   my %bopts    = (domain => $opt{domain}, me => $opt{ms});
@@ -29,6 +31,7 @@ sub main {
       my $msg;
       if    ($type eq 'sms') { $msg = Msg::Builder->from_sms($data, %bopts); $n_sms++ if $msg }
       elsif ($type eq 'mms') { $msg = Msg::Builder->from_mms($data, %bopts); $n_mms++ if $msg }
+      elsif ($type eq 'pho') { $msg = Msg::Builder->from_pho($data, %bopts); $n_mms++ if $msg }
       $msg->save($maildir) if $msg;
     }
   }

@@ -105,7 +105,7 @@ BEGIN {
     dd       ddx           deparse   dirname
     ee       eex           exports   file_id
     find     flatten       getcwd    getfds
-    getfl    grep2         lcmp      lsort
+    getfl    grep2         loc lcmp      lsort
     max      maybeRef      methods   methods_via
     min      mkref         nonblock  open_fds
     pad      pasteLines    path      pp

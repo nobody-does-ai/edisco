@@ -10,6 +10,7 @@
 #
 # Configuration -- edit %opt to change behaviour:
 
+use lib 'lib';
 use common::sense;
 use Nobody::Util;
 use Carp::Always;
@@ -43,9 +44,6 @@ sub normalize {
   $norm{$i}=\@nums;
   return @nums ? \@nums : undef;
 }
-END {
-  eex(\%norm);
-};
 my(%num);
 our(%obj,@obj,@typ,%dead);
 INIT {
@@ -92,9 +90,6 @@ sub clean {
   return $_;
 };
 our(%addr);
-END {
-  eex(\%addr);
-};
 sub main {
   open(STDERR,">&STDOUT");
   STDERR->autoflush;
@@ -103,9 +98,9 @@ sub main {
   my $incdir   = path("sms/inc");
   my $parser   = XML::LibXML->new(huge => 1);
   $incdir->mkpath;
+  $_->remove for map { path($_) } glob("sms/calls-*.xml");
 
   for my $infile (glob('sms/{sms,calls}-*.xml')) {
-    eex($infile);
     my $xml_path   = path($infile)->realpath;
     (my $base      = $xml_path->basename) =~ s/\.xml$//;
     my $jsonl_path = $xml_path->parent->child("$base.jsonl");
@@ -118,7 +113,7 @@ sub main {
       my $hdr = eval { json->decode(scalar <$fh>) } // {};
       close $fh;
       if (($hdr->{md5} // '') eq $xml_md5) {
-        say "skip: $infile xmll=$n_xmll";
+#            say "skip: $infile xmll=$n_xmll";
         next;
       }
       say "regen: $infile";
@@ -135,6 +130,7 @@ sub main {
 
     my @lines = (jsonl->encode({md5 => $xml_md5}));
 
+    eex($base);
     if (substr($base, 0, 1) eq 'c') {
       for (@{$data->{calls}{call}}) {
         $_ = clean($_);

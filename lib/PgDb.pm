@@ -53,7 +53,29 @@ sub dbh {
       RaiseError => 1, 
       PrintError => 0 
     });
+  _trace_sql($dbh);
   return $dbh;
+}
+sub _trace_sql {
+  die "_trace_sql(dbh)" unless @_ == 1;
+  my ($dbh) = @_;
+  state $done;
+  return if $done++;
+
+  my $trace = $ENV{PGDB_TRACE_SQL};
+  return unless defined($trace) && length($trace);
+
+  my ($level, $file);
+  if ($trace =~ /\A(\d+)(?:=(.+))?\z/) {
+    ($level, $file) = ($1, $2);
+    $level = 2 if $level == 1;
+  } elsif ($trace eq 'stderr') {
+    $level = 2;
+  } else {
+    ($level, $file) = (2, $trace);
+  }
+
+  $dbh->trace(0 + $level, defined($file) ? $file : ());
 }
 sub throw_err($) {
   shift if safe_isa($_[0],"PgDb");

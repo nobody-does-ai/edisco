@@ -1,12 +1,15 @@
 package Msg::RawStore;
 use common::sense;
+use Nobody::Util;
 use Exporter qw(import);
-use PgDb;
+#    use PgDb;
 use Nobody::JSON qw(json jsonl);
 use XML::LibXML ();
 use Digest::MD5 qw(md5_hex);
-
+our($DB)=0;
 our @EXPORT_OK = qw(
+  uid_known
+  remember_uid
   ensure_raw_tables
   ensure_cooked_tables
   save_gmail_raw
@@ -14,17 +17,16 @@ our @EXPORT_OK = qw(
   cook_jsonl_line
   cook_xmll_line
   save_jsonl_line
+  xmll_strings_from_document
+  xmll_strings_from_file
   save_xmll
   save_xmll_line
   save_xmll_document
   save_xmll_file
-  xmll_strings_from_document
-  xmll_strings_from_file
-  uid_known
-  remember_uid
 );
 
 sub ensure_raw_tables {
+  eex("here"); 
   state $done;
   return if $done;
 
@@ -63,14 +65,40 @@ sub ensure_raw_tables {
     $$;
   });
   $dbh->do(q{
-    create table jsonl (
-      jsonl text not null
-    )
-  }) unless _relation_exists('jsonl');
-  $dbh->do(q{
-    create unique index jsonl_md5_idx
-      on jsonl (md5(jsonl))
-  }) unless _relation_exists('jsonl_md5_idx');
+    create or replace function raw_ignore_column_collision()
+    returns trigger
+    language plpgsql
+    as $$
+    declare
+      col name := TG_ARGV[0];
+      val text;
+      hit integer;
+    begin
+      val := to_jsonb(NEW) ->> col::text;
+      perform pg_advisory_xact_lock(
+        hashtext(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME),
+        hashtext(val)
+      );
+
+      execute format(
+        'select 1 from %I.%I where %I = $1 limit 1',
+        TG_TABLE_SCHEMA,
+        TG_TABLE_NAME,
+        col
+      )
+      into hit
+      using val;
+
+      if hit is not null then
+        return null;
+      end if;
+
+      return NEW;
+    end
+    $$;
+  });
+  _ensure_jsonl_table();
+  _ensure_raw_message_id_table();
   $dbh->do(q{
     create table xmll (
       xmll text not null
@@ -80,10 +108,76 @@ sub ensure_raw_tables {
     create unique index xmll_md5_idx
       on xmll (md5(xmll))
   }) unless _relation_exists('xmll_md5_idx');
-  _ensure_ignore_trigger(jsonl => 'jsonl');
+  _ensure_ignore_column_trigger(jsonl => 'md5');
   _ensure_ignore_trigger(xmll => 'xmll');
 
   $done = 1;
+  return 1;
+}
+
+sub _ensure_jsonl_table {
+  my $dbh = PgDb->dbh;
+  if (!_relation_exists('jsonl')) {
+    $dbh->do(q{
+      create table jsonl (
+        md5   text primary key,
+        jsonl text not null
+      )
+    });
+    return 1;
+  }
+
+  $dbh->do(q{
+    alter table jsonl
+      add column if not exists md5 text
+  });
+  $dbh->do(q{
+    update jsonl
+       set md5 = md5(coalesce(
+         case
+           when left(jsonl, 1) = '['
+            and jsonb_typeof(jsonl::jsonb) = 'array'
+            and jsonb_typeof(jsonl::jsonb -> 0) = 'string'
+           then jsonl::jsonb ->> 0
+         end,
+         jsonl
+       ))
+     where md5 is null
+  });
+  $dbh->do(q{
+    alter table jsonl
+      alter column md5 set not null
+  });
+  $dbh->do(q{
+    do $$
+    begin
+      if not exists (
+        select 1
+          from pg_constraint
+         where conrelid = 'jsonl'::regclass
+           and contype = 'p'
+      ) then
+        alter table jsonl add primary key (md5);
+      end if;
+    end
+    $$;
+  });
+  $dbh->do(q{drop index if exists jsonl_md5_idx});
+  return 1;
+}
+
+sub _ensure_raw_message_id_table {
+  my $dbh = PgDb->dbh;
+  $dbh->do(q{
+    create table if not exists raw_message_id (
+      md5        text primary key references jsonl(md5) on delete cascade,
+      message_id text not null
+    )
+  });
+  $dbh->do(q{
+    create index if not exists raw_message_id_message_id_idx
+      on raw_message_id (message_id)
+  });
   return 1;
 }
 
@@ -102,6 +196,21 @@ sub _ensure_ignore_trigger {
   });
 }
 
+sub _ensure_ignore_column_trigger {
+  die "_ensure_ignore_column_trigger(table, column)" unless @_ == 2;
+  my ($table, $column) = @_;
+  my $dbh = PgDb->dbh;
+  my $trigger = "${table}_ignore_${column}_collision";
+
+  $dbh->do("drop trigger if exists $trigger on $table");
+  $dbh->do(qq{
+    create trigger $trigger
+      before insert on $table
+      for each row
+      execute function raw_ignore_column_collision('$column')
+  });
+}
+
 sub _relation_exists {
   die "_relation_exists(name)" unless @_ == 1;
   my ($name) = @_;
@@ -111,13 +220,78 @@ sub _relation_exists {
 sub save_gmail_raw {
   die "save_gmail_raw(raw)" unless @_ == 1;
   my ($raw) = @_;
-  return save_jsonl_line(jsonl->encode([$raw]));
+  my $md5 = _raw_md5($raw);
+  my $saved = _insert_jsonl_line($md5, jsonl->encode([$raw]));
+  _remember_raw_message_id($md5, $raw);
+  return $saved;
 }
 
 sub save_jsonl_line {
   die "save_jsonl_line(jsonl)" unless @_ == 1;
   my ($line) = @_;
-  return _insert_text(jsonl => jsonl => $line);
+  my ($md5, $raw) = _jsonl_identity($line);
+  my $saved = _insert_jsonl_line($md5, $line);
+  _remember_raw_message_id($md5, $raw) if defined $raw;
+  return $saved;
+}
+
+sub _insert_jsonl_line {
+  return unless $DB;
+  die "_insert_jsonl_line(md5, jsonl)" unless @_ == 2;
+  my ($md5, $line) = @_;
+  die "md5 required" unless defined($md5) && length($md5);
+  die "jsonl text required" unless defined $line;
+
+  ensure_raw_tables();
+
+  state $sth = PgDb->dbh->prepare(
+    "insert into jsonl (md5, jsonl) values (?, ?)"
+  );
+  $sth->execute($md5, $line);
+  return 0 + $sth->rows;
+}
+
+sub _jsonl_identity {
+  die "_jsonl_identity(jsonl)" unless @_ == 1;
+  my ($line) = @_;
+  my $raw = _jsonl_raw_payload($line);
+  return (_raw_md5(defined($raw) ? $raw : $line), $raw);
+}
+
+sub _jsonl_raw_payload {
+  die "_jsonl_raw_payload(jsonl)" unless @_ == 1;
+  my ($line) = @_;
+  my $arr = eval { json->decode($line) };
+  return undef unless ref($arr) eq 'ARRAY' && defined $arr->[0] && !ref($arr->[0]);
+  return $arr->[0];
+}
+
+sub _raw_md5 {
+  die "_raw_md5(raw)" unless @_ == 1;
+  my ($raw) = @_;
+  require Msg::Msg;
+  return md5_hex(Msg::Msg::as_octets($raw));
+}
+
+sub _remember_raw_message_id {
+  die "_remember_raw_message_id(md5, raw)" unless @_ == 2;
+  my ($md5, $raw) = @_;
+  my $message_id = _raw_message_id($raw) // return 0;
+  _ensure_raw_message_id_table();
+  PgDb->dbh->do(
+    'insert into raw_message_id (md5, message_id) values (?, ?) on conflict do nothing',
+    undef, $md5, $message_id
+  );
+  return 1;
+}
+
+sub _raw_message_id {
+  die "_raw_message_id(raw)" unless @_ == 1;
+  my ($raw) = @_;
+  require Msg::Msg;
+  my $msg = eval { Msg::Msg->new($raw) };
+  return undef unless $msg;
+  return $msg->message_id;
 }
 
 sub save_xmll {
@@ -203,18 +377,51 @@ sub save_cooked {
   ensure_cooked_tables();
   my $md5 = $msg->md5;
   return 0 if _already_cooked($md5);
+  _remember_message_id($md5, $msg->message_id);
 
-  my $dbh   = PgDb->dbh;
-  my $sth_h = $dbh->prepare('INSERT INTO header (md5, source, name, value) VALUES (?,?,?,?)');
-  $sth_h->execute($md5, 'eml', $_->[0], $_->[1]) for @{ $msg->all_headers };
+  my @headers = map { [ $md5, 'eml', $_->[0], $_->[1] ] } @{ $msg->all_headers };
+  _insert_rows(header => [qw(md5 source name value)], \@headers);
 
   my $lines = $msg->body_lines;
-  my $sth_b = $dbh->prepare(
-    'INSERT INTO body (md5, source, seq, line) VALUES (?,?,?,?) ON CONFLICT DO NOTHING'
-  );
-  $sth_b->execute($md5, 'eml', $_, $lines->[$_]) for 0 .. $#$lines;
+  my @body = map { [ $md5, 'eml', $_, $lines->[$_] ] } 0 .. $#$lines;
+  _insert_rows(body => [qw(md5 source seq line)], \@body, 'ON CONFLICT DO NOTHING');
 
   return 1;
+}
+
+sub _remember_message_id {
+  die "_remember_message_id(md5, message_id)" unless @_ == 2;
+  my ($md5, $message_id) = @_;
+  return 0 unless defined($message_id) && length($message_id);
+  _ensure_raw_message_id_table();
+  PgDb->dbh->do(
+    'insert into raw_message_id (md5, message_id) values (?, ?) on conflict do nothing',
+    undef, $md5, $message_id
+  );
+  return 1;
+}
+
+sub _insert_rows {
+  die "_insert_rows(table, cols, rows[, suffix])" unless @_ == 3 || @_ == 4;
+  my ($table, $cols, $rows, $suffix) = @_;
+  return 0 unless @$rows;
+
+  my $col_list = join(', ', @$cols);
+  my $row_marks = '(' . join(', ', ('?') x @$cols) . ')';
+  my $saved = 0;
+  my @pending = @$rows;
+  while (@pending) {
+    my @chunk = splice(@pending, 0, 500);
+    my $values = join(', ', ($row_marks) x @chunk);
+    PgDb->dbh->do(
+      "INSERT INTO $table ($col_list) VALUES $values " . ($suffix // ''),
+      undef,
+      map { @$_ } @chunk
+    );
+    $saved += @chunk;
+  }
+
+  return $saved;
 }
 
 sub cook_jsonl_line {
@@ -288,17 +495,17 @@ sub cook_xmll_line {
 sub _ensure_imap_uid_table {
   state $done;
   return if $done;
-  PgDb->dbh->do(q{
-    CREATE TABLE IF NOT EXISTS imap_uid (
-      account     text   NOT NULL,
-      folder      text   NOT NULL,
-      uidvalidity bigint NOT NULL,
-      uid         bigint NOT NULL,
-      md5         text,
-      message_id  text,
-      PRIMARY KEY (account, folder, uidvalidity, uid)
-    )
-  });
+#      PgDb->dbh->do(q{
+#        CREATE TABLE IF NOT EXISTS imap_uid (
+#          account     text   NOT NULL,
+#          folder      text   NOT NULL,
+#          uidvalidity bigint NOT NULL,
+#          uid         bigint NOT NULL,
+#          md5         text,
+#          message_id  text,
+#          PRIMARY KEY (account, folder, uidvalidity, uid)
+#        )
+#      });
   $done = 1;
 }
 
@@ -324,6 +531,7 @@ sub remember_uid {
 }
 
 sub _insert_text {
+  return unless $DB;
   die "_insert_text(table, column, text)" unless @_ == 3;
   my ($table, $column, $text) = @_;
   die "$column text required" unless defined $text;

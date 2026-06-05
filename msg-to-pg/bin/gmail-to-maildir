@@ -51,9 +51,8 @@ sub main(@) {
   my(@t);
   if (@t=@{$config->{targets}}) {
     foreach my $term (@t) {
-      my $query = qq(TEXT "$term");
-      my @results = $imap->search($query);
-      log_msg(sprintf("Term [%s]: %d results", $term, scalar @results));
+      my @results = search_address_headers($imap, $term);
+      log_msg(sprintf("Term [%s] in from/to/cc: %d results", $term, scalar @results));
       push(@all_uids, @results);
     }
   } else {
@@ -72,6 +71,7 @@ sub main(@) {
 
   for my $uid (@todo_uids) {
     my $raw=$imap->message_string($uid);
+    eex({length=>length($raw)});
     save_gmail_raw($raw);
     my $msg = Msg::Builder->from_mime($raw, $dir->inc);
     $msg->msgdir($dir);
@@ -192,6 +192,21 @@ sub imap {
   return $imap;
 }
 
+sub search_address_headers {
+  die "usage: search_address_headers( imap, term )" unless @_==2;
+  my ($imap, $term) = @_;
+  my $search_term = imap_search_string($term);
+  return $imap->search("OR OR FROM $search_term TO $search_term CC $search_term");
+}
+
+sub imap_search_string {
+  die "usage: imap_search_string( term )" unless @_==1;
+  my ($term) = @_;
+  die "Search term must not contain a newline\n" if $term =~ /[\r\n]/;
+  $term =~ s/([\\"])/\\$1/g;
+  return qq("$term");
+}
+
 sub log_msg {
   my (@loc) = caller(0);
   say $loc[1], ":", $loc[2], ": ", sprintf("[%s] %s", serdate, "@_");
@@ -239,7 +254,7 @@ sub clean_maildir_cur {
       next;
     }
 
-    my $bn_md5 = Msg::md5_from_filename($bn);
+    my $bn_md5 = Msg::Msg::md5_from_filename($bn);
     my $msg_md5 = $msg->md5;
     if (defined($bn_md5) && $bn_md5 ne $msg_md5) {
       log_msg("WARNING: cur/$bn appears altered (md5 is $msg_md5). Deleting and dropping index entries.");
@@ -258,18 +273,31 @@ sub clean_maildir_cur {
     }
   }
 
-  my %have;
-  for my $p (grep { -f $_ && $_->basename !~ /^\./ } $cur_dir->children) {
-    my $md5 = Msg::Msg::md5_from_filename($p->basename) // next;
-    $have{$md5} = $p->basename;
-  }
+  my $repair = $dir->reconcile_index_with_message_files(qw(cur new));
+  my %have = %{$repair->{have}};
+  log_msg(sprintf("Rebuilt %d index records from existing message files.", scalar @{$repair->{rebuilt}}))
+    if @{$repair->{rebuilt}};
+  log_msg(sprintf("WARNING: %d existing message files could not be parsed.", scalar @{$repair->{parse_errors}}))
+    if @{$repair->{parse_errors}};
+  log_msg(sprintf("WARNING: %d existing message files had no Message-ID and were not indexed.", scalar @{$repair->{no_message_id}}))
+    if @{$repair->{no_message_id}};
+
   for my $mid (keys %{$dir->idx->{messages}}) {
     my $r = $dir->idx->{messages}{$mid} || next;
     my $md5 = $r->{md5} // next;
     next if $have{$md5};
-    delete $dir->idx->{messages}{$mid};
-    log_msg("WARNING: index references missing cur/ message with md5 $md5 for $mid; leaving index record intact.");
+    $dir->drop_message_by_mid($mid);
+    log_msg("WARNING: index references missing message file with md5 $md5 for $mid; dropping index entries so it can be fetched again.");
   }
+  my $dropped_stale_uids = 0;
+  for my $uid (keys %{$dir->idx->{uids}}) {
+    my $mid = $dir->idx->{uids}{$uid};
+    next if defined($mid) && exists $dir->idx->{messages}{$mid};
+    delete $dir->idx->{uids}{$uid};
+    $dropped_stale_uids++;
+  }
+  log_msg("WARNING: dropped $dropped_stale_uids stale UID entries so they can be fetched again.")
+    if $dropped_stale_uids;
 
   my $n = rebuild_md5_manifest($dir);
   log_msg("Verified cur/ integrity and rebuilt .md5 ($n files).");

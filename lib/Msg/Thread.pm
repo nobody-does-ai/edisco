@@ -78,7 +78,6 @@ sub record_for_msg {
     key   => $key,
     epoch => record_epoch($msg, $path),
   };
-  eex($msg);
   return $msg;
 }
 
@@ -260,13 +259,12 @@ sub display_date {
 }
 
 sub trim_quoted_text {
-  my ($body) = @_;
-  $body //= '';
-  $body =~ s/\r\n/\n/g;
-  $body =~ s/\r/\n/g;
-
-  my @lines = split /\n/, $body, -1;
-  my @kept;
+  local(@_)=@_;
+  eex(\@_);
+  #=split /\n/,@{$_[0]};
+  s{\r}{}g for @_;;
+  my($text)=join("\n",@_);
+  my(@lines,@kept)=@_;
   for (my $i = 0; $i < @lines; $i++) {
     my $line = $lines[$i];
     last if starts_quoted_tail(\@lines, $i);

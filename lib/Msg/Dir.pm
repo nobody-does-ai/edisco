@@ -137,6 +137,69 @@ sub drop_messages_by_md5_filename {
   }
 }
 
+sub reconcile_index_with_message_files {
+  my ($self, @folders) = @_;
+  @folders = qw(cur new) unless @folders;
+
+  my %have;
+  my %uid_for_mid;
+  my $stats = {
+    have           => \%have,
+    rebuilt        => [],
+    parse_errors   => [],
+    no_message_id  => [],
+  };
+
+  for my $uid (keys %{$self->idx->{uids}}) {
+    my $mid = $self->idx->{uids}{$uid};
+    next unless defined($mid) && length($mid);
+    $uid_for_mid{$mid} //= $uid;
+  }
+
+  for my $mid (keys %{$self->idx->{messages}}) {
+    my $uid = $self->idx->{messages}{$mid}{uid};
+    next unless defined($uid);
+    $uid_for_mid{$mid} //= $uid;
+    $self->remember_uid($uid, $mid);
+  }
+
+  for my $p ($self->message_files(@folders)) {
+    my $msg = eval { $self->msg($p) };
+    if (!$msg) {
+      push @{$stats->{parse_errors}}, {
+        path  => "$p",
+        error => "$@",
+      };
+      next;
+    }
+
+    my $md5 = $msg->md5;
+    $have{$md5} = $p->basename;
+
+    my $mid = $msg->message_id;
+    unless (defined($mid) && length($mid)) {
+      push @{$stats->{no_message_id}}, "$p";
+      next;
+    }
+
+    my $uid = $uid_for_mid{$mid};
+    if (defined $self->message_record($mid)) {
+      $self->remember_uid($uid, $mid) if defined($uid);
+      next;
+    }
+
+    $self->remember_message($msg, $uid);
+    push @{$stats->{rebuilt}}, {
+      path => "$p",
+      mid  => $mid,
+      uid  => $uid,
+      md5  => $md5,
+    };
+  }
+
+  return $stats;
+}
+
 sub has_message_file {
   my ($self, $filename) = @_;
   return $self->child('cur', $filename)->exists || $self->child('new', $filename)->exists;
