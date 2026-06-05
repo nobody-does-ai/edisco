@@ -1,0 +1,148 @@
+-- Raw storage schema/migration snippets.
+-- Keep this out of import hot paths; run intentionally when changing schema.
+
+create or replace function raw_ignore_md5_collision()
+returns trigger
+language plpgsql
+as $$
+declare
+  col name := TG_ARGV[0];
+  val text;
+  hit integer;
+begin
+  val := to_jsonb(NEW) ->> col::text;
+  perform pg_advisory_xact_lock(
+    hashtext(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME),
+    hashtext(md5(val))
+  );
+
+  execute format(
+    'select 1 from %I.%I where md5(%I) = md5($1) limit 1',
+    TG_TABLE_SCHEMA,
+    TG_TABLE_NAME,
+    col
+  )
+  into hit
+  using val;
+
+  if hit is not null then
+    return null;
+  end if;
+
+  return NEW;
+end
+$$;
+
+create or replace function raw_ignore_column_collision()
+returns trigger
+language plpgsql
+as $$
+declare
+  col name := TG_ARGV[0];
+  val text;
+  hit integer;
+begin
+  val := to_jsonb(NEW) ->> col::text;
+  perform pg_advisory_xact_lock(
+    hashtext(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME),
+    hashtext(val)
+  );
+
+  execute format(
+    'select 1 from %I.%I where %I = $1 limit 1',
+    TG_TABLE_SCHEMA,
+    TG_TABLE_NAME,
+    col
+  )
+  into hit
+  using val;
+
+  if hit is not null then
+    return null;
+  end if;
+
+  return NEW;
+end
+$$;
+
+create table if not exists jsonl (
+  md5   text primary key,
+  jsonl text not null
+);
+
+alter table jsonl
+  add column if not exists md5 text;
+
+update jsonl
+   set md5 = md5(coalesce(
+     case
+       when left(jsonl, 1) = '['
+        and jsonb_typeof(jsonl::jsonb) = 'array'
+        and jsonb_typeof(jsonl::jsonb -> 0) = 'string'
+       then jsonl::jsonb ->> 0
+     end,
+     jsonl
+   ))
+ where md5 is null;
+
+alter table jsonl
+  alter column md5 set not null;
+
+do $$
+begin
+  if not exists (
+    select 1
+      from pg_constraint
+     where conrelid = 'jsonl'::regclass
+       and contype = 'p'
+  ) then
+    alter table jsonl add primary key (md5);
+  end if;
+end
+$$;
+
+drop index if exists jsonl_md5_idx;
+
+create table if not exists raw_message_id (
+  md5        text primary key references jsonl(md5) on delete cascade,
+  message_id text not null
+);
+
+create index if not exists raw_message_id_message_id_idx
+  on raw_message_id (message_id);
+
+insert into raw_message_id (md5, message_id)
+select md5, regexp_replace(message_id, '^\s*<?(.*?)>?\s*$', '\1')
+from (
+  select md5,
+         (regexp_match(raw, E'^message-id:[ \t]*([^\n]+)', 'im'))[1] as message_id
+  from (
+    select md5, jsonl::jsonb ->> 0 as raw
+    from jsonl
+    where left(jsonl, 1) = '['
+      and jsonb_typeof(jsonl::jsonb) = 'array'
+      and jsonb_typeof(jsonl::jsonb -> 0) = 'string'
+  ) decoded
+  where raw is not null
+) matched
+where message_id is not null
+on conflict do nothing;
+
+create table if not exists xmll (
+  xmll text not null
+);
+
+create unique index if not exists xmll_md5_idx
+  on xmll (md5(xmll));
+
+drop trigger if exists jsonl_ignore_md5_collision on jsonl;
+create trigger jsonl_ignore_md5_collision
+  before insert on jsonl
+  for each row
+  execute function raw_ignore_column_collision('md5');
+
+drop trigger if exists xmll_ignore_md5_collision on xmll;
+create trigger xmll_ignore_md5_collision
+  before insert on xmll
+  for each row
+  execute function raw_ignore_md5_collision('xmll');

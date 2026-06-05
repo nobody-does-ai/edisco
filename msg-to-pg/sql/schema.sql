@@ -2,10 +2,10 @@
 -- PostgreSQL database dump
 --
 
-\restrict a7X56FjDKVzJCMhjZfKMul1skE5hBNl20I16GjlHIXSABLOiwQoTA3ZNzL2OAG7
+\restrict U56EPXh7H6NPx8wjfXwmFZsXIHGdCwlpla8Vdac8wpLoVh7DFZCcoUgByFCzvnf
 
--- Dumped from database version 15.16 (Debian 15.16-0+deb12u1)
--- Dumped by pg_dump version 15.16 (Debian 15.16-0+deb12u1)
+-- Dumped from database version 15.18 (Debian 15.18-0+deb12u1)
+-- Dumped by pg_dump version 15.18 (Debian 15.18-0+deb12u1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -57,6 +57,44 @@ $$;
 
 ALTER FUNCTION public.kind_data() OWNER TO claude;
 
+--
+-- Name: raw_ignore_md5_collision(); Type: FUNCTION; Schema: public; Owner: nn
+--
+
+CREATE FUNCTION public.raw_ignore_md5_collision() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $_$
+    declare
+      col name := TG_ARGV[0];
+      val text;
+      hit integer;
+    begin
+      val := to_jsonb(NEW) ->> col::text;
+      perform pg_advisory_xact_lock(
+        hashtext(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME),
+        hashtext(md5(val))
+      );
+
+      execute format(
+        'select 1 from %I.%I where md5(%I) = md5($1) limit 1',
+        TG_TABLE_SCHEMA,
+        TG_TABLE_NAME,
+        col
+      )
+      into hit
+      using val;
+
+      if hit is not null then
+        return null;
+      end if;
+
+      return NEW;
+    end
+    $_$;
+
+
+ALTER FUNCTION public.raw_ignore_md5_collision() OWNER TO nn;
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -72,6 +110,20 @@ CREATE TABLE public.acct (
 
 
 ALTER TABLE public.acct OWNER TO nn;
+
+--
+-- Name: body; Type: TABLE; Schema: public; Owner: nn
+--
+
+CREATE TABLE public.body (
+    md5 text NOT NULL,
+    source text NOT NULL,
+    seq integer NOT NULL,
+    line text NOT NULL
+);
+
+
+ALTER TABLE public.body OWNER TO nn;
 
 --
 -- Name: cat; Type: VIEW; Schema: public; Owner: claude
@@ -97,6 +149,36 @@ CREATE TABLE public.doc (
 
 
 ALTER TABLE public.doc OWNER TO nn;
+
+--
+-- Name: header; Type: TABLE; Schema: public; Owner: nn
+--
+
+CREATE TABLE public.header (
+    md5 text NOT NULL,
+    source text NOT NULL,
+    name text NOT NULL,
+    value text NOT NULL
+);
+
+
+ALTER TABLE public.header OWNER TO nn;
+
+--
+-- Name: imap_uid; Type: TABLE; Schema: public; Owner: nn
+--
+
+CREATE TABLE public.imap_uid (
+    account text NOT NULL,
+    folder text NOT NULL,
+    uidvalidity bigint NOT NULL,
+    uid bigint NOT NULL,
+    md5 text,
+    message_id text
+);
+
+
+ALTER TABLE public.imap_uid OWNER TO nn;
 
 --
 -- Name: income; Type: TABLE; Schema: public; Owner: nn
@@ -271,6 +353,14 @@ CREATE TABLE public.xmll (
 ALTER TABLE public.xmll OWNER TO nn;
 
 --
+-- Name: body body_pkey; Type: CONSTRAINT; Schema: public; Owner: nn
+--
+
+ALTER TABLE ONLY public.body
+    ADD CONSTRAINT body_pkey PRIMARY KEY (md5, seq);
+
+
+--
 -- Name: doc doc_file_key; Type: CONSTRAINT; Schema: public; Owner: nn
 --
 
@@ -287,11 +377,26 @@ ALTER TABLE ONLY public.doc
 
 
 --
+-- Name: imap_uid imap_uid_pkey; Type: CONSTRAINT; Schema: public; Owner: nn
+--
+
+ALTER TABLE ONLY public.imap_uid
+    ADD CONSTRAINT imap_uid_pkey PRIMARY KEY (account, folder, uidvalidity, uid);
+
+
+--
 -- Name: xact xact_pkey; Type: CONSTRAINT; Schema: public; Owner: nn
 --
 
 ALTER TABLE ONLY public.xact
     ADD CONSTRAINT xact_pkey PRIMARY KEY (xact);
+
+
+--
+-- Name: header_md5_idx; Type: INDEX; Schema: public; Owner: nn
+--
+
+CREATE INDEX header_md5_idx ON public.header USING btree (md5);
 
 
 --
@@ -344,6 +449,20 @@ CREATE UNIQUE INDEX xmll_md5_idx ON public.xmll USING btree (md5(xmll));
 
 
 --
+-- Name: jsonl jsonl_ignore_md5_collision; Type: TRIGGER; Schema: public; Owner: nn
+--
+
+CREATE TRIGGER jsonl_ignore_md5_collision BEFORE INSERT ON public.jsonl FOR EACH ROW EXECUTE FUNCTION public.raw_ignore_md5_collision('jsonl');
+
+
+--
+-- Name: xmll xmll_ignore_md5_collision; Type: TRIGGER; Schema: public; Owner: nn
+--
+
+CREATE TRIGGER xmll_ignore_md5_collision BEFORE INSERT ON public.xmll FOR EACH ROW EXECUTE FUNCTION public.raw_ignore_md5_collision('xmll');
+
+
+--
 -- Name: tsv tsv_doc_fkey; Type: FK CONSTRAINT; Schema: public; Owner: nn
 --
 
@@ -355,5 +474,5 @@ ALTER TABLE ONLY public.tsv
 -- PostgreSQL database dump complete
 --
 
-\unrestrict a7X56FjDKVzJCMhjZfKMul1skE5hBNl20I16GjlHIXSABLOiwQoTA3ZNzL2OAG7
+\unrestrict U56EPXh7H6NPx8wjfXwmFZsXIHGdCwlpla8Vdac8wpLoVh7DFZCcoUgByFCzvnf
 

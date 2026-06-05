@@ -1,0 +1,361 @@
+#!/usr/bin/env perl
+use lib::dot;
+STDOUT->autoflush;
+#    BEGIN { use Module::Gather; };
+use common::sense;
+use Nobody::Util;
+use Msg::Dir;
+use Msg::Msg;
+use Msg::Builder;
+use PgDb dbname => 'msg_dev';
+use Msg::RawStore qw(save_gmail_raw save_cooked);
+BEGIN {
+  local(@_) = "$Dir";
+  s{dir/*$}{} for @_;
+};
+use Nobody::JSON qw(json);
+use Mail::IMAPClient;
+use IO::Socket::SSL;
+use Carp::Always;
+{
+  no warnings 'once';
+  $Msg::RawStore::DB = 1;
+}
+push(@ARGV, qw( gmail/rich.freeman.paul )) unless @ARGV;
+sub main(@);
+main($_) for (@ARGV);
+sub imap {
+  die "usage: imap (cfg)" unless @_==1;
+  my ($cfg) = @_;
+
+  my $socket = IO::Socket::SSL->new(
+    PeerAddr => $cfg->{imap_server},
+    PeerPort => $cfg->{imap_port},
+  ) or die "SSL socket failed: $@";
+
+  my $imap = Mail::IMAPClient->new(
+    User     => $cfg->{user},
+    Password => $cfg->{pass},
+    Socket   => $socket,
+    Raw      => 1,
+    Uid      => 1,
+  ) or die "IMAP connection failed: $@";
+
+  return $imap;
+}
+sub main(@) {
+  my $pass_entry = resolve_pass_entry(splice(@_,rand(@_),1));
+  my $config = load_account_config($pass_entry);
+
+  my $dir = Msg::Dir->new($config);
+  my $idx = $dir->idx;
+
+  my $imap = imap($config);
+  die "IMAP session was not created\n" unless $imap;
+
+  $dir->save_index;
+
+  my $folder = $config->{target_label};
+  msg("Using pass entry $pass_entry for $config->{user}");
+  msg("Selecting folder: $folder");
+  $imap->select($folder) or die "Could not select $folder: $@";
+
+  my $uv = eval { $imap->uidvalidity($folder) };
+  die "Could not read UIDVALIDITY for $folder\n" unless defined $uv && length $uv;
+  $dir->set_uidvalidity($uv) if defined $uv;
+
+  my @uids = target_uids($imap, $config);
+  msg(sprintf("Search matched %d UIDs.", scalar @uids));
+
+  my $known_uid = db_known_uids($config->{user}, $folder, $uv, \@uids);
+  my @todo = grep { !$known_uid->{$_} } @uids;
+  msg("todo: ", scalar(@todo));
+
+  my $mid_for_uid = fetch_message_ids($imap, \@todo);
+  eex( { ids=>scalar(@todo) } );
+  my $db_for_mid = db_messages_by_message_id([ values %$mid_for_uid ]);
+  eex( { ids=>scalar(@todo) } );
+
+  my ($skipped_uid, $skipped_mid, $downloaded, $saved, $cooked) =
+  (scalar(@uids) - scalar(@todo), 0, 0, 0, 0);
+  eex( { ids=>$skipped_uid } );
+  my @uid_rows;
+  while (@todo){
+    msg("todo: ", scalar(@todo));
+    my $uid = shift(@todo);
+    my $mid = $mid_for_uid->{$uid};
+    if (defined $mid && defined $db_for_mid->{$mid}) {
+      eex($mid);
+      push_uid_row(\@uid_rows, $config->{user}, $folder, $uv, $uid, $db_for_mid->{$mid}, $mid);
+      $skipped_mid++;
+      next;
+    }
+
+    my $raw = $imap->message_string($uid);
+    die "Could not download UID $uid\n" unless defined $raw;
+
+    my $msg = Msg::Msg->new($raw);
+    $saved += save_gmail_raw($raw);
+    $cooked += save_cooked($msg);
+    push_uid_row(\@uid_rows, $config->{user}, $folder, $uv, $uid, $msg->md5, $msg->message_id);
+    $downloaded++;
+  };
+  flush_uid_rows(\@uid_rows);
+
+  msg(sprintf(
+    "Done. skipped_uid=%d skipped_message_id=%d downloaded=%d raw_inserted=%d cooked_inserted=%d",
+    $skipped_uid, $skipped_mid, $downloaded, $saved, $cooked
+  ));
+};
+
+sub db_known_uids {
+  die "db_known_uids(account, folder, uidvalidity, uids)" unless @_ == 4;
+  my ($account, $folder, $uidvalidity, $uids) = @_;
+  return {} unless @$uids;
+  return {} unless db_relation_exists('imap_uid');
+
+  my %known;
+  my $dbh = PgDb->dbh;
+  for my $chunk (chunks(500, @$uids)) {
+    my $marks = join(', ', ('?') x @$chunk);
+    my $rows = $dbh->selectall_arrayref(
+      "SELECT uid FROM imap_uid WHERE account=? AND folder=? AND uidvalidity=? AND uid IN ($marks)",
+      { Slice => {} },
+      $account, $folder, $uidvalidity, @$chunk
+    );
+    $known{$_->{uid}} = 1 for @$rows;
+  }
+
+  return \%known;
+}
+
+sub push_uid_row {
+  die "push_uid_row(rows, account, folder, uidvalidity, uid, md5, message_id)" unless @_ == 7;
+  my ($rows, @row) = @_;
+  push @$rows, \@row;
+  flush_uid_rows($rows) if @$rows >= 500;
+}
+
+sub flush_uid_rows {
+  die "flush_uid_rows(rows)" unless @_ == 1;
+  my ($rows) = @_;
+  return unless @$rows;
+
+  my @rows = splice(@$rows);
+  return unless db_relation_exists('imap_uid');
+
+  my $marks = join(', ', ('(?,?,?,?,?,?)') x @rows);
+  PgDb->dbh->do(
+    "INSERT INTO imap_uid (account, folder, uidvalidity, uid, md5, message_id)
+     VALUES $marks ON CONFLICT DO NOTHING",
+    undef,
+    map { @$_ } @rows
+  );
+}
+
+sub target_uids {
+  die "target_uids(imap, config)" unless @_ == 2;
+  my ($imap, $config) = @_;
+  die "no targets!" unless @{$config->{targets}};
+
+  msg("Starting individual term searches...");
+  my @all_uids;
+  for my $term (@{$config->{targets}}) {
+    my @results = search_address_headers($imap, $term);
+    msg(sprintf("Term [%s] in from/to/cc: %d results", $term, scalar @results));
+    push(@all_uids, grep { defined } @results);
+  }
+
+  return sort { $a <=> $b } uniq(@all_uids);
+}
+
+sub search_address_headers {
+  die "usage: search_address_headers( imap, term )" unless @_==2;
+  my ($imap, $term) = @_;
+  my $search_term = imap_search_string($term);
+  return $imap->search("OR OR FROM $search_term TO $search_term CC $search_term");
+}
+
+sub imap_search_string {
+  die "usage: imap_search_string( term )" unless @_==1;
+  my ($term) = @_;
+  die "Search term must not contain a newline\n" if $term =~ /[\r\n]/;
+  $term =~ s/([\\"])/\\$1/g;
+  return qq("$term");
+}
+
+sub fetch_message_ids {
+  die "fetch_message_ids(imap, uids)" unless @_ == 2;
+  my ($imap, $uids) = @_;
+  return {} unless @$uids;
+
+  my $headers = $imap->parse_headers($uids, 'Message-ID') || {};
+  my %mid;
+  for my $uid (@$uids) {
+    my $value = $headers->{$uid}{'Message-ID'}[0] // next;
+    my $mid = normalize_message_id($value) // next;
+    $mid{$uid} = $mid;
+  }
+  return \%mid;
+}
+
+sub db_messages_by_message_id {
+  die "db_messages_by_message_id(message_ids)" unless @_ == 1;
+  my ($message_ids) = @_;
+  my @message_ids = uniq grep { defined && length } @$message_ids;
+  return {} unless @message_ids;
+
+  my %want = map { $_ => 1 } @message_ids;
+  my %found;
+  my $dbh = PgDb->dbh;
+
+  if (db_relation_exists('header')) {
+    my @variants = uniq map { ($_, "<$_>") } @message_ids;
+    for my $chunk (chunks(500, @variants)) {
+      my $marks = join(', ', ('?') x @$chunk);
+      my $rows = $dbh->selectall_arrayref(
+        "SELECT md5, value FROM header WHERE source=? AND lower(name)=? AND value IN ($marks)",
+        { Slice => {} },
+        'eml', 'message-id', @$chunk
+      );
+      for my $row (@$rows) {
+        eex($rows);
+        my $mid = normalize_message_id($row->{value}) // next;
+        next unless $want{$mid};
+        $found{$mid} //= $row->{md5};
+      }
+    }
+  }
+
+  my @remaining = grep { !defined $found{$_} } @message_ids;
+  if (@remaining) {
+    my $raw_found = db_raw_messages_by_message_id(\@remaining);
+    $found{$_} //= $raw_found->{$_} for keys %$raw_found;
+  }
+
+  return \%found;
+}
+
+sub db_raw_messages_by_message_id {
+  die "db_raw_messages_by_message_id(message_ids)" unless @_ == 1;
+  my ($message_ids) = @_;
+  my %want = map { $_ => 1 } grep { defined && length } @$message_ids;
+  return {} unless %want;
+  return {} unless db_relation_exists('jsonl');
+
+  my $rows = eval {
+    PgDb->dbh->selectall_arrayref(q{
+      SELECT md5(raw) AS md5, message_id
+      FROM (
+        SELECT raw, (regexp_match(raw, E'^message-id:[ \t]*([^\n]+)', 'im'))[1] AS message_id
+        FROM (
+          SELECT jsonl::jsonb->>0 AS raw
+          FROM jsonl
+          WHERE jsonb_typeof(jsonl::jsonb) = 'array'
+        ) decoded
+        WHERE raw IS NOT NULL
+      ) matched
+      WHERE message_id IS NOT NULL
+    }, { Slice => {} });
+  };
+  if ($@) {
+    msg("WARNING: could not scan raw jsonl table for Message-ID: $@");
+    return {};
+  }
+
+  my %found;
+  for my $row (@$rows) {
+    my $mid = normalize_message_id($row->{message_id}) // next;
+    next unless $want{$mid};
+    $found{$mid} //= $row->{md5};
+  }
+
+  return \%found;
+}
+
+sub db_relation_exists {
+  die "db_relation_exists(name)" unless @_ == 1;
+  my ($name) = @_;
+  return defined PgDb->dbh->selectrow_array('select to_regclass(?)', undef, $name);
+}
+
+sub chunks {
+  die "chunks(size, items)" unless @_ >= 1;
+  my ($size, @items) = @_;
+  my @chunks;
+  push @chunks, [ splice(@items, 0, $size) ] while @items;
+  return @chunks;
+}
+
+sub normalize_message_id {
+  die "normalize_message_id(message_id)" unless @_ == 1;
+  my ($message_id) = @_;
+  return undef unless defined $message_id;
+  $message_id =~ s/\A\s+//;
+  $message_id =~ s/\s+\z//;
+  $message_id =~ s/\A<//;
+  $message_id =~ s/>\z//;
+  $message_id =~ s/\s+\z//;
+  return length($message_id) ? $message_id : undef;
+}
+
+sub resolve_pass_entry {
+  die "usage: resolve_pass_entry( arg )" unless @_==1;
+  my ($arg) = @_;
+  return $arg if defined($arg) && length($arg) && $arg =~ m{/};
+  return "gmail/$arg" if defined($arg) && length($arg);
+  return "gmail/rich.freeman.paul";
+}
+
+sub load_account_config {
+  die "load_account_config( entry )" unless @_==1;
+  my ($entry) = @_;
+  my $raw = qx(pass show -- $entry);
+  die "Failed to read pass entry $entry\n" if $? != 0;
+
+  my $cfg = eval { json->decode($raw) };
+  die "Invalid JSON in pass entry $entry: $@\n" if $@;
+  die "Config in pass entry $entry must be a JSON object\n" unless ref($cfg) eq 'HASH';
+
+  $cfg->{imap_server} //= 'imap.gmail.com';
+  $cfg->{imap_port}   //= 993;
+  $cfg->{target_label}  //= '[Gmail]/All Mail';
+  $cfg->{pass} //= delete $cfg->{password} if exists $cfg->{password};
+  $cfg->{targets} //= [];
+
+  my @required = qw(user pass target_label maildir targets);
+  for my $key (@required) {
+    die "Missing required config key '$key' in pass entry $entry\n"
+    unless exists($cfg->{$key});
+  }
+
+  die "Config key 'user' must be a non-empty string\n"
+  unless defined($cfg->{user}) && !ref($cfg->{user}) && length($cfg->{user});
+  die "Config key 'pass' must be a non-empty string\n"
+  unless defined($cfg->{pass}) && !ref($cfg->{pass}) && length($cfg->{pass});
+  die "Config key 'imap_server' must be a non-empty string\n"
+  unless defined($cfg->{imap_server}) && !ref($cfg->{imap_server}) && length($cfg->{imap_server});
+  die "Config key 'imap_port' must be numeric\n"
+  unless defined($cfg->{imap_port}) && $cfg->{imap_port} =~ /\A\d+\z/;
+  die "Config key 'target_label' must be a non-empty string\n"
+  unless defined($cfg->{target_label}) && !ref($cfg->{target_label}) && length($cfg->{target_label});
+  die "Config key 'maildir' must be a non-empty string\n"
+  unless defined($cfg->{maildir}) && !ref($cfg->{maildir}) && length($cfg->{maildir});
+  die "Config key 'targets' must be a JSON array\n"
+  unless ref($cfg->{targets}) eq 'ARRAY';
+  for my $term (@{$cfg->{targets}}) {
+    die "Each target must be a non-empty string\n"
+    unless defined($term) && !ref($term) && length($term);
+  }
+
+  if ($entry =~ m{\Agmail-imap/([^/]+)\z}) {
+    die "Pass entry user '$1' does not match config user '$cfg->{user}'\n"
+    unless $cfg->{user} eq $1;
+  }
+
+  return $cfg;
+}
+sub msg {
+  my (@loc) = caller(0);
+  say $loc[1], ":", $loc[2], ": ", sprintf("[%s] %s", serdate, "@_");
+}
