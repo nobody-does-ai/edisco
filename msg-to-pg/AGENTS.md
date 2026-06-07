@@ -48,8 +48,9 @@ paths, ports, or destinations.
 
 Scripts that talk to external services or credentials:
 
-- `bin/gmail-imap`, `bin/gmail-db`, and `bin/gmail-imap-hack` read Gmail
-  config from `pass`, connect to Gmail IMAP, and write local mail/raw stores.
+- `bin/gmail-to-maildir`, `bin/gmail-to-postgres`, and
+  `bin/gmail-imap-hack` read Gmail config from `pass`, connect to Gmail IMAP,
+  and write local mail/raw stores.
 - `bin/gmail-smtp` is a raw SMTP/AnyEvent experiment that connects to Gmail
   SMTP and can send a test message.
 - `bin/smsbu-db` reads `pass sms-import`.
@@ -93,14 +94,15 @@ Relatively safe inspection/display scripts:
 - `fd-test`: interactive harness for `fd-curses`. It hardcodes 10 pipes,
   reads `arc/raw.jsonl`, emits one truncated line per second to a random pipe,
   and execs `bin/fd-curses`.
-- `gmail-imap`: main Gmail IMAP importer. It loads JSON config from `pass`,
-  searches configured target terms, saves raw messages through
-  `Msg::RawStore`, builds `Msg` objects, updates `MsgDir` indexes, and
+- `gmail-to-maildir`: main Gmail IMAP-to-maildir importer. It loads JSON
+  config from `pass`, searches configured target terms, saves raw messages
+  through `Msg::RawStore`, builds `Msg` objects, updates `MsgDir` indexes, and
   promotes staged messages.
 - `gmail-imap-hack`: older/noisier IMAP debugging variant with hardcoded
   pass entry, lots of `eex`, and `email.raw.jsonl` side effects.
-- `gmail-db`: dumps raw Gmail messages matching `TEXT "@"` through
-  `save_gmail_raw`.
+- `gmail-to-postgres`: imports Gmail messages matching configured pass
+  `targets` into Postgres raw/cooked tables, skipping messages already present
+  in the database.
 - `gmail-smtp`: raw SMTP-over-SSL AnyEvent experiment using Gmail credentials.
 - `html-to-text`: reads HTML from stdin, writes it to `$ENV{TMP}/temp.html`,
   then runs `links -dump`.

@@ -187,6 +187,7 @@ sub imap {
     Socket   => $socket,
     Raw      => 1,
     Uid      => 1,
+    Stripcr  => 1,
   ) or die "IMAP connection failed: $@";
 
   return $imap;

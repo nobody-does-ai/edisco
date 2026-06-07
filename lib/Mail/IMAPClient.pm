@@ -93,7 +93,7 @@ BEGIN {
         Debug Debug_fh Domain Folder Ignoresizeerrors Keepalive
         Maxappendstringlength Maxcommandlength Maxtemperrors
         Password Peek Port Prewritemethod Proxy Ranges Readmethod
-        Readmoremethod Reconnectretry Server Showcredentials
+        Readmoremethod Reconnectretry Server Showcredentials Stripcr
         Socketargs Ssl Starttls Supportedflags Timeout Uid User)
       )
     {
@@ -896,6 +896,8 @@ sub message_string {
         return undef;
       }
     }
+
+    $string =~ s/\r//g if $self->Stripcr;
 
     return $string;
 }

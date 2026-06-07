@@ -21,7 +21,7 @@ sub load_config {
   my $raw = qx(pass show -- $entry);
   die "Failed to read pass entry $entry\n" if $? != 0;
 
-  my $cfg = &Nobody::JSON::coder()->decode($raw);
+  my $cfg = &Nobody::JSON::json()->decode($raw);
   die "Invalid JSON in pass entry $entry: $@\n" if $@;
   die "Config in pass entry $entry must be a JSON object\n" unless ref($cfg) eq 'HASH';
 

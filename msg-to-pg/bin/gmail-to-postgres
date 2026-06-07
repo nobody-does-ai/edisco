@@ -39,6 +39,7 @@ sub imap {
     Socket   => $socket,
     Raw      => 1,
     Uid      => 1,
+    Stripcr  => 1,
   ) or die "IMAP connection failed: $@";
 
   return $imap;
@@ -72,20 +73,16 @@ sub main(@) {
   msg("todo: ", scalar(@todo));
 
   my $mid_for_uid = fetch_message_ids($imap, \@todo);
-  eex( { ids=>scalar(@todo) } );
   my $db_for_mid = db_messages_by_message_id([ values %$mid_for_uid ]);
-  eex( { ids=>scalar(@todo) } );
 
   my ($skipped_uid, $skipped_mid, $downloaded, $saved, $cooked) =
   (scalar(@uids) - scalar(@todo), 0, 0, 0, 0);
-  eex( { ids=>$skipped_uid } );
   my @uid_rows;
   while (@todo){
     msg("todo: ", scalar(@todo));
     my $uid = shift(@todo);
     my $mid = $mid_for_uid->{$uid};
     if (defined $mid && defined $db_for_mid->{$mid}) {
-      eex($mid);
       push_uid_row(\@uid_rows, $config->{user}, $folder, $uv, $uid, $db_for_mid->{$mid}, $mid);
       $skipped_mid++;
       next;
@@ -219,7 +216,6 @@ sub db_messages_by_message_id {
         'eml', 'message-id', @$chunk
       );
       for my $row (@$rows) {
-        eex($rows);
         my $mid = normalize_message_id($row->{value}) // next;
         next unless $want{$mid};
         $found{$mid} //= $row->{md5};
@@ -229,45 +225,36 @@ sub db_messages_by_message_id {
 
   my @remaining = grep { !defined $found{$_} } @message_ids;
   if (@remaining) {
-    my $raw_found = db_raw_messages_by_message_id(\@remaining);
+    my $raw_found = db_raw_message_ids_by_message_id(\@remaining);
     $found{$_} //= $raw_found->{$_} for keys %$raw_found;
   }
 
   return \%found;
 }
 
-sub db_raw_messages_by_message_id {
-  die "db_raw_messages_by_message_id(message_ids)" unless @_ == 1;
+sub db_raw_message_ids_by_message_id {
+  die "db_raw_message_ids_by_message_id(message_ids)" unless @_ == 1;
   my ($message_ids) = @_;
-  my %want = map { $_ => 1 } grep { defined && length } @$message_ids;
-  return {} unless %want;
-  return {} unless db_relation_exists('jsonl');
+  my @message_ids = uniq grep { defined && length } @$message_ids;
+  return {} unless @message_ids;
+  return {} unless db_relation_exists('raw_message_id');
 
-  my $rows = eval {
-    PgDb->dbh->selectall_arrayref(q{
-      SELECT md5(raw) AS md5, message_id
-      FROM (
-        SELECT raw, (regexp_match(raw, E'^message-id:[ \t]*([^\n]+)', 'im'))[1] AS message_id
-        FROM (
-          SELECT jsonl::jsonb->>0 AS raw
-          FROM jsonl
-          WHERE jsonb_typeof(jsonl::jsonb) = 'array'
-        ) decoded
-        WHERE raw IS NOT NULL
-      ) matched
-      WHERE message_id IS NOT NULL
-    }, { Slice => {} });
-  };
-  if ($@) {
-    msg("WARNING: could not scan raw jsonl table for Message-ID: $@");
-    return {};
-  }
-
+  my %want = map { $_ => 1 } @message_ids;
+  my @variants = uniq map { ($_, "<$_>") } @message_ids;
   my %found;
-  for my $row (@$rows) {
-    my $mid = normalize_message_id($row->{message_id}) // next;
-    next unless $want{$mid};
-    $found{$mid} //= $row->{md5};
+  my $dbh = PgDb->dbh;
+  for my $chunk (chunks(500, @variants)) {
+    my $marks = join(', ', ('?') x @$chunk);
+    my $rows = $dbh->selectall_arrayref(
+      "SELECT md5, message_id FROM raw_message_id WHERE message_id IN ($marks)",
+      { Slice => {} },
+      @$chunk
+    );
+    for my $row (@$rows) {
+      my $mid = normalize_message_id($row->{message_id}) // next;
+      next unless $want{$mid};
+      $found{$mid} //= $row->{md5};
+    }
   }
 
   return \%found;

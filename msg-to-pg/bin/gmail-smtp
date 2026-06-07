@@ -20,7 +20,6 @@ my $pass       = $config->{pass};
 my $host       = 'smtp.gmail.com';
 my $port       = 465; # Implicit SSL
 my $to         = $user;
-my($config)=
 
 # Base64 Encode Credentials
 my $b64_user = encode_base64($user, '');

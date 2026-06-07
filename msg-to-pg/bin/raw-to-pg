@@ -3,10 +3,9 @@ use lib::dot;
 use common::sense;
 use Nobody::Util;
 use PgDb dbname => 'msg_dev';
-use Msg::RawStore qw(ensure_raw_tables save_jsonl_line save_xmll_file save_xmll_line);
+use Msg::RawStore qw(save_jsonl_line save_xmll_file save_xmll_line);
 
 sub main {
-  ensure_raw_tables();
   @ARGV = default_inputs() unless @ARGV;
 
   my ($n_jsonl, $n_xmll) = (0, 0);
