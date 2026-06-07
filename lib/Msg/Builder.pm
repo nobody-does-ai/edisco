@@ -5,15 +5,10 @@ use Digest::MD5 qw(md5_hex);
 use Email::MIME;
 use MIME::Base64 qw(decode_base64);
 use POSIX qw(strftime);
-<<<<<<< HEAD
 use Msg::Msg ();
-||||||| parent of 6be1373 (x)
-use Msg ();
-=======
 use LWP::MediaTypes qw(media_suffix);
 use File::MMagic;
 use Msg ();
->>>>>>> 6be1373 (x)
 
 require Exporter;
 our @ISA = qw(Exporter);
