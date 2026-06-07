@@ -5,7 +5,15 @@ use Digest::MD5 qw(md5_hex);
 use Email::MIME;
 use MIME::Base64 qw(decode_base64);
 use POSIX qw(strftime);
+<<<<<<< HEAD
 use Msg::Msg ();
+||||||| parent of 6be1373 (x)
+use Msg ();
+=======
+use LWP::MediaTypes qw(media_suffix);
+use File::MMagic;
+use Msg ();
+>>>>>>> 6be1373 (x)
 
 require Exporter;
 our @ISA = qw(Exporter);
@@ -165,8 +173,7 @@ sub save_attachment_bytes {
     my ($inc, $ct, $bytes) = @_;
     return undef unless defined $bytes && length($bytes);
     my $md5 = md5_hex($bytes);
-    my %ext_map = ('image/jpeg' => 'jpg', 'image/png' => 'png', 'application/pdf' => 'pdf');
-    my $ext = $ext_map{$ct} // 'bin';
+    my $ext = media_suffix($ct);
     my $fn  = "${md5}.${ext}";
     my $dst = $inc->child($fn);
     $dst->spew_raw($bytes) unless $dst->exists;
