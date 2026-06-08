@@ -8,7 +8,7 @@ use POSIX qw(strftime);
 use Msg::Msg ();
 use LWP::MediaTypes qw(media_suffix);
 use File::MMagic;
-use Msg ();
+use Msg::Msg ();
 
 require Exporter;
 our @ISA = qw(Exporter);
