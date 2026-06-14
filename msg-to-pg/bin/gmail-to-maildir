@@ -19,13 +19,21 @@ use Nobody::JSON qw(json);
 use Mail::IMAPClient;
 use IO::Socket::SSL;
 use Carp::Always;
-push(@ARGV, qw( gmail/rich.freeman.paul gmail/rich.freeman.paul.mpc )) unless @ARGV;
-#push(@ARGV, qw( gmail/rich.freeman.paul )) unless @ARGV;
+use Getopt::Long qw(GetOptionsFromArray);
+our %run_opt;
+GetOptionsFromArray(
+  \@ARGV,
+  'maildir=s' => \$run_opt{maildir},
+) or die "usage: $0 [--maildir MAILDIR] [PASS_ENTRY ...]\n";
+$run_opt{maildir} //= $ENV{MSG_MAILDIR}
+  if defined($ENV{MSG_MAILDIR}) && length($ENV{MSG_MAILDIR});
+push(@ARGV, qw( rich.probate gmail/rich.private.paul gmail/rich.freeman.paul gmail/rich.freeman.paul.mpc )) unless @ARGV;
 sub main(@);
 main($_) for (@ARGV);
 sub main(@) {
   my $pass_entry = resolve_pass_entry(splice(@_,rand(@_),1));
   my $config = load_account_config($pass_entry);
+  $config->{maildir} = $run_opt{maildir} if defined $run_opt{maildir};
 
   my $dir = Msg::Dir->new($config);
   my $idx = $dir->idx;
@@ -38,6 +46,7 @@ sub main(@) {
 
   my $folder = $config->{target_label};
   log_msg("Using pass entry $pass_entry for $config->{user}");
+  log_msg("Saving to maildir: $config->{maildir}");
   log_msg("Selecting folder: $folder");
   $imap->select($folder) or die "Could not select $folder: $@";
 
@@ -99,7 +108,7 @@ sub main(@) {
     $dir->remember_message($msg, $uid);
     $added++;
     $dir->save_index unless $added %10;
-    log_msg("$added");
+    log_msg("$dir $added");
   }
 
   $dir->save_index;

@@ -1,5 +1,6 @@
 #!/usr/bin/env perl
-
+use Nobody::Util;
+use PleaTex::Thread;
 my $out = shift @ARGV;
 unless (defined($out) && @ARGV) {
   say STDERR "usage: $0 OUT.pdf MSGDIR [MSGDIR ...]";

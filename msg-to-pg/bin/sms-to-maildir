@@ -7,16 +7,32 @@ use lib 'lib';
 use Msg::Dir;
 use Msg::Builder;
 use Nobody::JSON qw(json);
+use Getopt::Long qw(GetOptionsFromArray);
 
 our %opt;
 *opt = json->decode(qx(pass sms-import));
+our %run_opt;
+GetOptionsFromArray(
+  \@ARGV,
+  'maildir=s' => \$run_opt{maildir},
+) or die usage();
+$run_opt{maildir} //= $ENV{MSG_MAILDIR}
+  if defined($ENV{MSG_MAILDIR}) && length($ENV{MSG_MAILDIR});
+$run_opt{maildir} //= shift(@ARGV) if @ARGV == 1;
+die usage() if @ARGV;
 
 sub main {
   system("bin/sms-to-file");
-  my $maildir  = Msg::Dir->new(maildir => $opt{maildir});
-  eex($maildir);
+  die "bin/sms-to-file failed\n" if $?;
+
+  my $maildir_path = $run_opt{maildir} // $opt{maildir};
+  die "maildir is required in pass sms-import, MSG_MAILDIR, --maildir, or argv\n"
+    unless defined($maildir_path) && length($maildir_path);
+
+  my $maildir  = Msg::Dir->new(maildir => $maildir_path);
   my %bopts    = (domain => $opt{domain}, me => $opt{ms});
-  my ($n_sms, $n_mms) = (0, 0);
+  my $sms_inc  = path('sms/inc');
+  my ($n_sms, $n_mms, $saved, $skipped, $indexed, $copied_inc, $warned) = (0) x 7;
 
   for my $jsonl (map { path($_) } glob('sms/{sms,calls}-*.jsonl')) {
     warn "Reading $jsonl\n";
@@ -32,12 +48,93 @@ sub main {
       if    ($type eq 'sms') { $msg = Msg::Builder->from_sms($data, %bopts); $n_sms++ if $msg }
       elsif ($type eq 'mms') { $msg = Msg::Builder->from_mms($data, %bopts); $n_mms++ if $msg }
       elsif ($type eq 'pho') { $msg = Msg::Builder->from_pho($data, %bopts); $n_mms++ if $msg }
-      $msg->save($maildir) if $msg;
+      next unless $msg;
+
+      my $filename = $msg->filename;
+      if ($maildir->has_message_file($filename)) {
+        $skipped++;
+      } else {
+        $msg->save($maildir);
+        $saved++;
+      }
+
+      my $mid = $msg->message_id;
+      if (defined($mid) && length($mid)) {
+        $maildir->remember_message($msg, undef);
+        $indexed++;
+      } else {
+        warn "message has no Message-ID: $jsonl\n";
+        $warned++;
+      }
+
+      for my $name (attachment_names($msg->raw)) {
+        my $ok = copy_sms_attachment($maildir, $sms_inc, $name);
+        $copied_inc++ if $ok;
+        $warned++ unless defined $ok;
+      }
+
+      $maildir->save_index unless ($saved + $skipped) % 100;
     }
   }
 
-  warn "Done. SMS=$n_sms MMS=$n_mms  Maildir=$opt{maildir}\n";
+  my $promoted = $maildir->promote_staged;
+  $maildir->save_index;
+
+  warn join(" ",
+    "Done.",
+    "SMS=$n_sms",
+    "MMS=$n_mms",
+    "saved=$saved",
+    "skipped=$skipped",
+    "indexed=$indexed",
+    "copied_inc=$copied_inc",
+    "warned=$warned",
+    "promoted=$promoted",
+    "Maildir=$maildir_path",
+  ) . "\n";
 }
+
+sub copy_sms_attachment {
+  die "copy_sms_attachment(maildir, src_inc, name)" unless @_ == 3;
+  my ($maildir, $src_inc, $name) = @_;
+  my $src = $src_inc->child($name);
+  unless (-f $src) {
+    warn "missing SMS attachment $name in $src_inc\n";
+    return undef;
+  }
+
+  my $target = $maildir->inc($name);
+  return 0 if "$src" eq "$target";
+
+  if ($target->exists) {
+    my $src_bytes = $src->slurp_raw;
+    my $dst_bytes = $target->slurp_raw;
+    warn "attachment collision at $target\n" if $src_bytes ne $dst_bytes;
+    return 0;
+  }
+
+  $src->copy($target);
+  return 1;
+}
+
+sub attachment_names {
+  die "attachment_names(raw)" unless @_ == 1;
+  my ($raw) = @_;
+  my @names;
+  my ($hdr) = $raw =~ /\A(.*?)\r?\n\r?\n/s;
+  return @names unless defined $hdr;
+
+  $hdr =~ s/\r?\n[ \t]+/ /g;
+  while ($hdr =~ /^X-Attachment:\s*(.*?)\s*$/img) {
+    push @names, $1 if length $1;
+  }
+  return @names;
+}
+
+sub usage {
+  return "usage: $0 [--maildir MAILDIR | MAILDIR]\n";
+}
+
 main(@ARGV);
 __DATA__
 my info
