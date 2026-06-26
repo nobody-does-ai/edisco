@@ -9,6 +9,13 @@ BEGIN { STDOUT->autoflush(1); }
 use common::sense;
 use Path::Tiny;
 use Nobody::PP;
+use Env qw(@PERL5LIB);
+BEGIN {
+  my(%seen);
+  for(splice @PERL5LIB){
+    push(@PERL5LIB,$_) unless $seen{$_}++;;    
+  };
+};
 use Import::Into;
 my(%use);
 use Carp;

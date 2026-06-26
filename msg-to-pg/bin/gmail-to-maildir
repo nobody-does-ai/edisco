@@ -27,7 +27,8 @@ GetOptionsFromArray(
 ) or die "usage: $0 [--maildir MAILDIR] [PASS_ENTRY ...]\n";
 $run_opt{maildir} //= $ENV{MSG_MAILDIR}
   if defined($ENV{MSG_MAILDIR}) && length($ENV{MSG_MAILDIR});
-push(@ARGV, qw( rich.probate gmail/rich.private.paul gmail/rich.freeman.paul gmail/rich.freeman.paul.mpc )) unless @ARGV;
+  #push(@ARGV, qw( rich.probate gmail/rich.private.paul rfp-umich rfp rich.freeman.paul.mpc )) unless @ARGV;
+push(@ARGV, qw( rfp )) unless @ARGV;
 sub main(@);
 main($_) for (@ARGV);
 sub main(@) {

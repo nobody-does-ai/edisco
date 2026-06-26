@@ -1,5 +1,6 @@
 #!/bin/bash
 
+
 of=output
 {
   gs -dNOPAUSE -dBATCH -sDEVICE=png256 -r400 -sOutputFile=$of.new - 

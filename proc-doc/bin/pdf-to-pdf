@@ -5,89 +5,94 @@ eval 'exec perl -x -wS $0 ${1+"$@"}'
 $|++;
 use autodie;
 use Getopt::Long qw(GetOptionsFromArray);
-use File::Basename qw(fileparse);
-use File::Spec;
-use Nobody::Util qw(path serdate);
+use Nobody::Util;
 our(@VERSION) = qw( 0 1 0 );
 
 sub usage {
   return "usage: pdf-to-pdf [--force] [--quiet] file.pdf ...\n";
 }
 
-sub quiet_stdout {
-  my($code) = @_;
-  open(my $stdout, ">&", \*STDOUT);
-  open(STDOUT, ">", File::Spec->devnull);
-  my($ok) = eval {
-    $code->();
-    1;
-  };
-  my($err) = $@;
-  open(STDOUT, ">&", $stdout);
-  die $err unless $ok;
-}
+#    sub quiet_stdout {
+#      my($code) = @_;
+#      open(my $stdout, ">&", \*STDOUT);
+#      open(STDOUT, ">", "/dev/null"); #      my($ok) = eval {
+#        $code->();
+#        1;
+#      };
+#      my($err) = $@;
+#      open(STDOUT, ">&", $stdout);
+#      die $err unless $ok, @;
+#    }
 
-sub backup_path {
-  my($file) = @_;
-  my($base,$dir,$suffix) = fileparse($file, qr/\.[Pp][Dd][Ff]\z/);
-  die "$file: expected a .pdf filename\n" unless length($suffix);
-  return "$dir$base." . serdate() . $suffix;
-}
+#    sub backup_path {
+#      local($_)=shift;
+#      s{[.]pdf$}{};
+#      $_=join(".",$_,serdate,"pdf");
+#      return $_;
+#    }
 
 sub printed_pdf {
-  my($file) = @_;
+  my($file,$new) = @_;
   my(@cmd) = (
-    qw(gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -sstdout=%stderr -sOutputFile=-),
-    $file,
+    qw(gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -sstdout=%stderr),"-sOutputFile=$new",
+    $file
   );
-  open(my $fh, "-|", @cmd);
-  binmode($fh, ":raw");
-  local $/;
-  my($pdf) = <$fh>;
-  my($ok) = eval { close($fh); 1 };
-  die "command failed ($?): @cmd\n" unless $ok;
-  die "$file: Ghostscript produced no output\n" unless length($pdf);
-  return $pdf;
+  system(@cmd);
+#      open(my $fh, "-|", @cmd);
+#      binmode($fh, ":raw");
+#      local $/;
+#      my($pdf) = <$fh>;
+#      my($ok) = eval { close($fh); 1 };
+#      die "command failed ($?): @cmd\n" unless $ok;
+#      die "$file: Ghostscript produced no output\n" unless length($pdf);
+#      return $pdf;
 }
 
 sub checked_pdf {
   my($pdf) = @_;
+  eex($pdf);
   die "Ghostscript produced an empty PDF\n" unless length($pdf);
-  quiet_stdout(sub {
-    open(my $fh, "|-", qw(pdfinfo -));
-    binmode($fh, ":raw");
-    print {$fh} $pdf;
-    my($ok) = eval { close($fh); 1 };
-    die "pdfinfo validation failed ($?)\n" unless $ok;
-  });
+#      quiet_stdout(sub {
+#        open(my $fh, "|-", qw(pdfinfo -));
+#        binmode($fh, ":raw");
+#        print {$fh} $pdf;
+#        my($ok) = eval { close($fh); 1 };
+#        die "pdfinfo validation failed ($?)\n" unless $ok;
+#      });
 }
 
 sub replace_pdf {
   my($file,%opt) = @_;
-  die "$file: not found\n" unless -e $file;
+  die "$file: not found\n" unless $file->exists;
   die "$file: not a regular file\n" unless -f $file;
 
-  my($backup) = backup_path($file);
-  die "$backup: already exists; use --force to replace it\n" if -e $backup && !$opt{force};
+  my($bak) = join(".",$file,"tmp");
+  my($new) = join(".",$file,"new");
+  unlink($bak) if -e $bak;
+  die "$bak already exists; use --force to replace it\n" if -e $bak && !$opt{force};
+  link($file,$bak);
+  system("ls", "-l", $file,$bak);
+  printed_pdf($file,$new);
+  system("pdfinfo", $new);
+  rename($new,$file);
+#      my($mode) = (stat($file))[2] & 07777;
+#      my($pdf) = printed_pdf($file);
+#      checked_pdf($pdf);
 
-  my($mode) = (stat($file))[2] & 07777;
-  my($pdf) = printed_pdf($file);
-  checked_pdf($pdf);
+#      eval {
+#        unlink($backup) if -e $backup;
+#        rename($file,$backup);
+#        path($file)->spew_raw($pdf);
+#        chmod($mode,$file);
+#        1;
+#      } or do {
+#        my($err) = $@ || "unknown failure\n";
+#        unlink($file) if -e $file && -e $backup;
+#        rename($backup,$file) if -e $backup && !-e $file;
+#        die $err;
+#      };
 
-  eval {
-    unlink($backup) if -e $backup;
-    rename($file,$backup);
-    path($file)->spew_raw($pdf);
-    chmod($mode,$file);
-    1;
-  } or do {
-    my($err) = $@ || "unknown failure\n";
-    unlink($file) if -e $file && -e $backup;
-    rename($backup,$file) if -e $backup && !-e $file;
-    die $err;
-  };
-
-  say STDERR "$file -> $backup -> $file" unless $opt{quiet};
+  say STDERR "$file -> $bak -> $file" unless $opt{quiet};
   say $file;
 }
 
@@ -108,9 +113,9 @@ sub main {
   die usage() unless @arg;
 
   for my $file(@arg) {
-    replace_pdf($file, force => $force, quiet => $quiet);
+    replace_pdf(path($file), force => $force, quiet => $quiet);
   }
   return 0;
 }
-
+@ARGV=glob("src/*.pdf") unless @ARGV;
 exit(main(@ARGV)) unless caller;
