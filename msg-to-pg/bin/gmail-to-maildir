@@ -13,13 +13,18 @@ use Nobody::JSON;
 use Msg::Dir;
 use Msg::Msg;
 use Msg::Builder;
-use PgDb dbname => 'msg_dev';
-use Msg::RawStore qw(save_gmail_raw);
 use Nobody::JSON qw(json);
 use Mail::IMAPClient;
 use IO::Socket::SSL;
 use Carp::Always;
 use Getopt::Long qw(GetOptionsFromArray);
+my(%raw);
+my($raw)=path("$ENV{HOME}/.edisco/raw-store.jsonl");
+$raw->touchpath;
+eex($raw);
+sub save_gmail_raw {
+  $raw->append(jsonl->encode(@_)."\n");
+};
 our %run_opt;
 GetOptionsFromArray(
   \@ARGV,
@@ -28,7 +33,7 @@ GetOptionsFromArray(
 $run_opt{maildir} //= $ENV{MSG_MAILDIR}
   if defined($ENV{MSG_MAILDIR}) && length($ENV{MSG_MAILDIR});
   #push(@ARGV, qw( rich.probate gmail/rich.private.paul rfp-umich rfp rich.freeman.paul.mpc )) unless @ARGV;
-push(@ARGV, qw( rfp )) unless @ARGV;
+push(@ARGV, qw( rfp.mip rfp.uom rfp.tru )) unless @ARGV;
 sub main(@);
 main($_) for (@ARGV);
 sub main(@) {
@@ -81,7 +86,7 @@ sub main(@) {
 
   for my $uid (@todo_uids) {
     my $raw=$imap->message_string($uid);
-    eex({length=>length($raw)});
+    path("mail.eml")->spew_raw($raw);
     save_gmail_raw($raw);
     my $msg = Msg::Builder->from_mime($raw, $dir->inc);
     $msg->msgdir($dir);

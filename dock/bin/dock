@@ -10,5 +10,83 @@ use Nobody::PP;
 use WWW::Mechanize::Shell;
 our(@VERSION) = qw( 0 1 0 );
 # Header installed by /opt/bin/mkperl
-my ($url)="https://tcweb.ewashtenaw.org/PublicAccess/Search.aspx?ID=200";
+my ($url)="https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx";
+use WWW::Mechanize;
+use File::Temp qw(tempfile);
+
+# --- 1. INITIALIZE MECHANIZE ---
+# Mechanize handles cookies and session tracking out-of-the-box.
+my $mech = WWW::Mechanize->new(
+    agent => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    autocheck => 1 # Automatically dies with error messages if a page fails to load
+);
+# --- 2. NAVIGATE FROM THE PORTAL ROOT ---
+print "[Navigation] Loading portal landing page to establish cookie sequence...\n";
+$mech->get($url);
+
+# --- 3. CLICK THE PROBATE LINK ---
+print "[Navigation] Clicking the Probate Case Records link...\n";
+# Mechanize scans the DOM text automatically—no tree parsing required!
+eex( grep { $_->text =~ m{probate}i } $mech->links() );
+exit(0);
+# --- 4. ERROR RECOVERY LOOP ---
+my $max_attempts = 5;
+my $solved_text  = '';
+
+for (my $attempt = 1; $attempt <= $max_attempts; $attempt++) {
+    print "\n--- [Attempt $attempt of $max_attempts] Locating Challenge Asset ---\n";
+    
+    # Locate the image using the exact DOM ID from your HTML snippet
+    my $img_link = $mech->find_image( id => 'search_samplecaptcha_CaptchaImage' );
+    
+    if (!$img_link) {
+        die "Fatal Error: BotDetect CAPTCHA element missing from page.";
+    }
+    
+    # Extract the absolute URL (Mechanize resolves relative paths automatically)
+    my $captcha_url = $img_link->url;
+    print "[Downloader] Fetching challenge image: $captcha_url\n";
+    
+    # Generate a secure temporary disk file path
+    my ($fh, $filename) = tempfile(SUFFIX => '.jpg', UNLINK => 1);
+    close $fh; # Close filehandle so Mech can write to the path cleanly
+    
+    # Download and save the asset within the active session context
+    $mech->get( $captcha_url, ':content_file' => $filename );
+    
+    # --- 5. EXECUTE TESSERACT OCR ---
+    print "[OCR] Executing Tesseract process alignment...\n";
+    my $ts_cmd = "tesseract \"$filename\" stdout --psm 7 -c tessedit_char_whitelist=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 2>/dev/null";
+    my $raw_ocr = `$ts_cmd`;
+    
+    if ($raw_ocr) {
+        $raw_ocr =~ s/\s+//g; # Strip trailing whitespace and layout breaks
+    }
+    
+    # Validate result length (BotDetect challenges are typically 4 or more letters)
+    if (defined($raw_ocr) && length($raw_ocr) >= 4) {
+        $solved_text = $raw_ocr;
+        print "[Success] Pattern accepted: $solved_text\n";
+        
+        # Bring Mechanize back to the main search page state so it is ready for form entry
+        $mech->back(); 
+        last;
+    } else {
+        print "[Recovery] Insufficient OCR output. Requesting fresh challenge package...\n";
+        
+        # Append &d=1 to force BotDetect to switch patterns inside your cookie session
+        my $reload_url = $captcha_url . "&d=1";
+        $mech->get($reload_url); 
+        
+        # Step back to the primary structural form page state
+        $mech->back(); 
+    }
+}
+
+die "\nFatal Error: Unable to solve CAPTCHA within limit thresholds." unless $solved_text;
+
+print "\n============================================\n";
+print "Final Verified Code for Next Step: $solved_text\n";
+print "============================================\n";
+
 

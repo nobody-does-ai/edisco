@@ -19,6 +19,8 @@ sub from_mime {
     my ($class, $raw, $inc) = @_;
     $inc->mkpath unless -d $inc or !defined $inc;
     confess("raw not defined") unless defined $raw;
+    say STDERR ($raw);
+    say STDOUT "";
     my $email = Email::MIME->new(Msg::Msg::as_octets($raw));
     my $body  = '';
     my @att_files;

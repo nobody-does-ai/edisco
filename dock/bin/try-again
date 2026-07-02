@@ -1,0 +1,107 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+use WWW::Mechanize::TreeBuilder;
+use File::Temp qw(tempfile);
+use Nobody::Util;
+STDOUT->autoflush;
+my ($url)=URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx");
+{
+    no strict 'refs';
+    
+    # Replicates ->parent
+    sub URI::parent {
+        my $self = shift;
+        my $path = $self->path();
+        # Remove trailing filename if present, then strip the last directory segment
+        $path =~ s|/[^/]*$|/|; 
+        
+        my $new_uri = $self->clone();
+        $new_uri->path($path);
+        $new_uri->query(undef); # Clear queries on parent navigation
+        return $new_uri;
+    };
+
+    # Replicates ->child("segment")
+    sub URI::child {
+        my ($self, $segment) = @_;
+        my $path = $self->path();
+        
+        # Ensure path ends with a clean directory separator slash before appending
+        $path .= '/' unless $path =~ m|/$|;
+        
+        my $new_uri = $self->clone();
+        
+        # Safely handle if the child string contains trailing query params (?ID=200)
+        if ($segment =~ m|^([^?]+)\?(.*)$|) {
+          my($segment,$query)=($1,$2);
+          $new_uri->path($path.$segment);
+          $new_uri->query($query) if defined $query;
+        } else {
+            $new_uri->path($path . $segment);
+            $new_uri->query(undef);
+        }
+        return $new_uri;
+    };
+}
+
+my $mech = WWW::Mechanize->new(
+    agent     => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    autocheck => 1
+);
+
+# 1. Establish the underlying ASP.NET tracking cookie session
+print "[Navigation] Loading root portal state...\n";
+$mech->get($url);
+print "Got it";
+
+# 2. FIX: Jump directly to the Probate search page, bypassing the JS link execution
+print "[Navigation] Bypassing LaunchSearch JavaScript to hit target endpoint...\n";
+$url=$url->parent->child("Default.aspx?ID=200");
+eex($url);
+$mech->get($url);
+#    # 3. Process the challenge loops exactly as before
+my $max_attempts = 5;
+my $solved_text  = '';
+#    
+for (my $attempt = 1; $attempt <= $max_attempts; $attempt++) {
+        print "\n--- [Attempt $attempt of $max_attempts] Locating Challenge Asset ---\n";
+       
+       path("file.html")->spew($mech->content); 
+       system("cat file.html");
+        my $img_link = $mech->find_image( id => 'search_samplecaptcha_CaptchaImage' );
+        die "Fatal Error: BotDetect CAPTCHA element missing." unless $img_link;
+        
+        my $captcha_url = $img_link->url;
+        print "[Downloader] Fetching challenge image: $captcha_url\n";
+        
+        my ($fh, $filename) = tempfile(SUFFIX => '.jpg', UNLINK => 1);
+        close $fh;
+        
+        $mech->get( $captcha_url, ':content_file' => $filename );
+        
+        print "[OCR] Executing Tesseract process alignment...\n";
+        my $ts_cmd = "tesseract \"$filename\" stdout --psm 7 -c tessedit_char_whitelist=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 2>/dev/null";
+        my $raw_ocr = `$ts_cmd`;
+        
+        if ($raw_ocr) {
+            $raw_ocr =~ s/\s+//g;
+        }
+        
+        if (defined($raw_ocr) && length($raw_ocr) >= 4) {
+            $solved_text = $raw_ocr;
+            print "[Success] Pattern accepted: $solved_text\n";
+            $mech->back(); 
+            last;
+        } else {
+            print "[Recovery] OCR low match index. Rotating puzzle pattern...\n";
+            $mech->get($captcha_url . "&d=1"); 
+            $mech->back(); 
+        }
+}
+#    
+#    die "\nFatal Error: Unable to solve CAPTCHA." unless $solved_text;
+#    
+#    print "\n============================================\n";
+#    print "Final Verified Code for Next Step: $solved_text\n";
+#    print "============================================\n";

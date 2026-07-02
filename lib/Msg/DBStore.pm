@@ -1,4 +1,4 @@
-package Msg::RawStore;
+package Msg::DBStore;
 use common::sense;
 use Nobody::Util;
 use Exporter qw(import);
