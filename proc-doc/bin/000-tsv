@@ -1,0 +1,38 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use common::sense;
+use autodie;
+use Path::Tiny;
+use Tsv::Draw qw(draw_tsv_centered tsv);
+our(@VERSION) = qw( 0 1 0 );
+
+sub out_path {
+  my($file)=@_;
+  my($p)=path($file);
+  return path("png",$p->basename(".tsv")."-draw.png");
+}
+
+sub main {
+  my(@arg)=@_;
+  my($out,$debug,$font_dir);
+  GetOptionsFromArray(
+    \@arg,
+    'o=s'=>\$out,
+    'font-dir=s'=>\$font_dir,
+    'debug-boxes!'=>\$debug,
+  ) or die "usage: tsv-draw [-o output.png] [--font-dir fon] [--debug-boxes] file.tsv ...\n";
+  @arg=glob("tsv/*.tsv") unless @arg;
+  die "-o requires exactly one input\n" if defined($out) && @arg!=1;
+  for my $file(@arg) {
+    my($tsv)=tsv(path($file));
+    my($of)=defined($out) ? path($out) : out_path($file);
+    my($img,$meta)=draw_tsv_centered($tsv,debug_boxes=>$debug,font_dir=>$font_dir);
+    $of->parent->mkpath;
+    $of->spew_raw($img->png);
+    say STDERR "$file -> $of ($meta->{font})";
+  };
+}
+main(@ARGV) unless caller;

@@ -1,0 +1,67 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+use common::sense;
+use autodie;
+use Nobody::Util;
+use File::Copy qw(copy);
+use File::LibMagic;
+chdir $Dir;
+chdir "..";
+my $label  = shift(@ARGV) // die "usage: exhibit <label> [file]\n";
+my $attach = shift(@ARGV);
+
+my $bld_dir = path("bld");
+my $dst_dir = path("dst");
+$bld_dir->mkpath;
+$dst_dir->mkpath;
+
+my $base = "exhibit-$label";
+my $tex  = $bld_dir->child("$base.tex");
+my $sep  = $bld_dir->child("$base-sep.pdf");
+my $dst  = $dst_dir->child("$base.pdf");
+
+$tex->spew_utf8(<<END);
+\\documentclass[12pt]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage[T1]{fontenc}
+\\usepackage{newtxtext}
+\\usepackage{graphicx}
+\\begin{document}
+\\thispagestyle{empty}
+\\vspace*{\\fill}
+\\begin{center}
+\\resizebox{\\textwidth}{!}{\\textbf{EXHIBIT $label}}
+\\end{center}
+\\vspace*{\\fill}
+\\end{document}
+END
+
+say STDERR "LATEX: $tex";
+chdir "${\$bld_dir}";
+system("pdflatex", "-interaction=nonstopmode", "-jobname", "$base-sep", $tex->basename) == 0
+  or die "pdflatex failed\n";
+chdir "..";
+
+if ($attach) {
+  my $doc_pdf = to_pdf($attach, $bld_dir);
+  say STDERR "UNITE: $dst";
+  system("pdfunite", "$sep", "$doc_pdf", "$dst") == 0
+    or die "pdfunite failed\n";
+} else {
+  copy("$sep", "$dst") or die "copy $sep -> $dst: $!";
+}
+say STDERR "WROTE: $dst";
+
+sub to_pdf {
+  my ($file, $outdir) = @_;
+  $file = path($file)->absolute;
+  my $mime = File::LibMagic->new->info_from_filename("$file")->{mime_type};
+  return "$file" if $mime eq 'application/pdf';
+  say STDERR "CONVERT: $file ($mime)";
+  system("run-mailcap", "--action=print", "--", "$file") == 0
+    or die "conversion failed for $file\n";
+  (my $pdf_name = $file->basename) =~ s/\.[^.]+$/.pdf/;
+  return $outdir->child($pdf_name);
+}
