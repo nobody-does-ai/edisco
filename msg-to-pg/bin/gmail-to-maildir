@@ -32,8 +32,14 @@ GetOptionsFromArray(
 ) or die "usage: $0 [--maildir MAILDIR] [PASS_ENTRY ...]\n";
 $run_opt{maildir} //= $ENV{MSG_MAILDIR}
   if defined($ENV{MSG_MAILDIR}) && length($ENV{MSG_MAILDIR});
+<<<<<<< HEAD
   #push(@ARGV, qw( rich.probate gmail/rich.private.paul rfp-umich rfp rich.freeman.paul.mpc )) unless @ARGV;
 push(@ARGV, qw( rfp.mip rfp.uom rfp.tru )) unless @ARGV;
+||||||| parent of 758aff2 (x)
+push(@ARGV, qw( rich.probate gmail/rich.private.paul gmail/rich.freeman.paul gmail/rich.freeman.paul.mpc )) unless @ARGV;
+=======
+push(@ARGV, qw( rfp.cmp rfp.inv rfp.pro rfp.mip rfp.tru ));
+>>>>>>> 758aff2 (x)
 sub main(@);
 main($_) for (@ARGV);
 sub main(@) {
@@ -67,7 +73,9 @@ sub main(@) {
   if (@t=@{$config->{targets}}) {
     foreach my $term (@t) {
       my @results = search_address_headers($imap, $term);
-      log_msg(sprintf("Term [%s] in from/to/cc: %d results", $term, scalar @results));
+      log_msg(
+        sprintf("Term [%s] in from/to/cc: %d results", 
+          $term, scalar @results));
       push(@all_uids, @results);
     }
   } else {
@@ -85,6 +93,8 @@ sub main(@) {
   my $added = 0;
 
   for my $uid (@todo_uids) {
+    log_msg("UID: $uid");
+    next if $uid%1000 == 990;
     my $raw=$imap->message_string($uid);
     path("mail.eml")->spew_raw($raw);
     save_gmail_raw($raw);
@@ -135,7 +145,7 @@ sub resolve_pass_entry {
   my ($arg) = @_;
   return $arg if defined($arg) && length($arg) && $arg =~ m{/};
   return "gmail/$arg" if defined($arg) && length($arg);
-  return "gmail/rich.freeman.paul";
+  return "gmail/rfp.tru";
 }
 
 sub load_account_config {

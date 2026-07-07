@@ -13,15 +13,23 @@ sub new {
 
   my %args = (@_ == 1 && ref($_[0]) eq 'HASH') ? %{$_[0]} : @_;
 
-  die "maildir arg required" unless defined $args{maildir};
-  $args{maildir} = path($args{maildir});
-
   my $self = bless(\%args, $class);
+#      $self->{keys}=[ keys %{$self->{targets}} ];
+#      $self->next_tgt;
+  $self->{maildir}=path($self->{maildir});
   $self->child($_)->mkpath for qw(cur new tmp inc);
   $self->_load_index;
+  eex(\%args);
   return $self;
 }
-
+sub next_tgt {
+  my($self)=shift;
+  eex($self);
+  $self->{key}=shift @{$self->{keys}};
+  $self->{maildir}=path($self->{targets}{$self->{key}});
+  eex($self);
+  $self;
+};
 sub maildir { shift->{maildir} }
 sub child   { shift->maildir->child(@_) }
 sub cur     { shift->child('cur', @_) }

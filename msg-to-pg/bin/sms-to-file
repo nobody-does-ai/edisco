@@ -40,7 +40,6 @@ sub normalize {
     $_=undef unless $filt{$_};
   };
   @nums=sort grep { defined } @nums;
-  eex({i=>$i,o=>\@nums});
   $norm{$i}=\@nums;
   return @nums ? \@nums : undef;
 }
@@ -91,7 +90,6 @@ sub clean {
 };
 our(%addr);
 sub main {
-  open(STDERR,">&STDOUT");
   STDERR->autoflush;
   STDOUT->autoflush;
   my $max_date = time + 86400*365;
@@ -113,12 +111,12 @@ sub main {
       my $hdr = eval { json->decode(scalar <$fh>) } // {};
       close $fh;
       if (($hdr->{md5} // '') eq $xml_md5) {
-#            say "skip: $infile xmll=$n_xmll";
+        say "skip: $infile xmll=$n_xmll";
         next;
       }
-      say "regen: $infile";
+      say STDERR "regen: $infile";
     } else {
-      say "new: $infile";
+      say STDERR "new: $infile";
     }
 
     my $data   = XMLin(
@@ -135,7 +133,8 @@ sub main {
       for (@{$data->{calls}{call}}) {
         $_ = clean($_);
         next unless defined;
-        next unless grep { $opt{filt}{$_} && !$opt{me}{$_} } @{$_->{address} // []};
+#            next unless grep { $opt{filt}{$_} && !$opt{me}{$_} } @{$_->{address} // []};
+        next unless grep { !$opt{me}{$_} } @{$_->{address} // []};
         $_->{date} = int($_->{date}/1000) if $_->{date} > $max_date;
         my $j = jsonl->encode({date=>serdate($_->{date}),ct=>"call",data=>$_});
         push @lines, $j unless length($j) > 100000000;
@@ -147,12 +146,14 @@ sub main {
           next unless defined;
           next unless grep { $opt{filt}{$_} && !$opt{me}{$_} } @{$_->{address} // []};
           $_->{date} = int($_->{date}/1000) if $_->{date} > $max_date;
+          say serdate($_->{date});
           if ($type eq 'mms') {
             my ($body, $att) = process_parts(delete($_->{parts}), $incdir);
             $_->{body}        = $body if $body ne '';
             $_->{attachments} = $att  if @$att;
           }
           my $j = jsonl->encode({a=>serdate($_->{date}),b=>$type,data=>$_});
+          eex(length($j));
           push @lines, $j unless length($j) > 100000000;
         }
       }
