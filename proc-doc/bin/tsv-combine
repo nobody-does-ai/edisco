@@ -1,0 +1,50 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use common::sense;
+use Getopt::WonderBra;
+use Path::Tiny;
+use Tsv::Doc qw(combine_tsv_files stems default_tsv_files);
+our(@VERSION) = qw( 0 1 0 );
+our(%opt);
+our($verbose);
+*verbose=\%opt{verbose};
+
+sub usage {
+  return "usage: tsv-combine [-o output.tsv] [--gap px] file.tsv ...\n";
+}
+
+sub main {
+  my(%arg);
+  %arg=map { m{tsv/(.*)-\d\d\d.tsv}, 1 } glob("tsv/*-[0-9][0-9][0-9].tsv");
+  my(@arg)=keys %arg;
+  for(@arg) {
+    my(@tsv)=glob("tsv/$_-[0-9][0-9][0-9].tsv");
+    my($tsv,$meta)=combine_tsv_files([@tsv]);
+    say($tsv);
+  };
+}
+BEGIN {
+  our(%opt,%arg);
+};
+INIT {
+  sub help {
+  }
+  sub version {
+  };
+  local(*_)=\@ARGV;
+  @_=getopt("o:",@_);
+  while(($_=shift)ne'--'){
+    if($_ eq '-o') {
+      $opt{out}=shift;
+    } else {
+      die "unexpected ($_)";
+    };
+  };
+  @_ = glob("tsv/*-[0-9][0-9][0-9].tsv") unless @_;
+};
+unless(caller) {
+  main(@ARGV);
+};

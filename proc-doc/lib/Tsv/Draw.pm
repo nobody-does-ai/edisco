@@ -11,6 +11,7 @@ use Nobody::Util;
 use Path::Tiny;
 use Scalar::Util qw(blessed);
 use Tsv::File;
+use Tsv::Rect;
 
 our @EXPORT_OK = qw(
   draw_tsv_centered
@@ -163,20 +164,35 @@ sub draw_text_centered {
   return $img->stringFT($color,$font,$pt,0,$x,$y,$text);
 }
 
+sub scaled_rect {
+  my($rect,$scale)=@_;
+  return $rect if !defined($scale) || $scale==1;
+  return TsvRect->new({
+    x1=>$rect->x1*$scale,
+    y1=>$rect->y1*$scale,
+    x2=>$rect->x2*$scale,
+    y2=>$rect->y2*$scale,
+  });
+}
+
 sub draw_tsv_centered {
   my($tsv,%opt)=@_;
   $tsv=tsv($tsv);
   my($rect)=$tsv->rect;
   die "!$rect" unless $rect;
-  my($img)=GD::Image->new(max(1,int($rect->x2+0.5)),max(1,int($rect->y2+0.5)),1);
+  my($scale)=$opt{scale} // 1;
+  die "scale must be > 0\n" unless $scale > 0;
+  my($draw_rect)=scaled_rect($rect,$scale);
+  my($img)=GD::Image->new(max(1,int($draw_rect->x2+0.5)),max(1,int($draw_rect->y2+0.5)),1);
   my($bg)=$img->colorAllocate(@{$opt{background} // [255,255,255]});
   $img->filledRectangle(0,0,$img->width,$img->height,$bg);
   my($fg)=$img->colorAllocate(@{$opt{foreground} // [0,0,0]});
   my($debug)=$img->colorAllocate(255,0,0);
   my($font)=$opt{font} // font_for_tsv($tsv,%opt);
   for my $w(tsv_words($tsv)) {
-    $img->rectangle($w->x1,$w->y1,$w->x2,$w->y2,$debug) if $opt{debug_boxes};
-    draw_text_centered($img,$w->rect,$w->text,%opt,font=>$font,color=>$fg);
+    my($word_rect)=scaled_rect($w->rect,$scale);
+    $img->rectangle($word_rect->x1,$word_rect->y1,$word_rect->x2,$word_rect->y2,$debug) if $opt{debug_boxes};
+    draw_text_centered($img,$word_rect,$w->text,%opt,font=>$font,color=>$fg);
   };
   return wantarray ? ($img,{ font=>$font, aspect=>tsv_aspect($tsv) }) : $img;
 }

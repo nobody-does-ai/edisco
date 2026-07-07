@@ -10,7 +10,7 @@ use Nobody::PP;
 use Env qw( @PATH @PERL5LIB );
 our(@VERSION) = qw( 0 1 0 );
 
-my($pwd)=path(".");
+my($pwd)=path(".")->absolute;
 unshift(@PATH, $pwd->child("bin"));
 unshift(@PERL5LIB, $pwd->child("lib"));
 open(STDLOG,">>","activate.trace");

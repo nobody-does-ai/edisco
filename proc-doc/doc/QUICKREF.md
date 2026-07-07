@@ -18,6 +18,18 @@ pdf-to-pdf filing.pdf
 # original is kept as filing.<serdate>.pdf
 ```
 
+### TSV round trip
+```bash
+# Combine per-page TSVs into one document TSV
+tsv-combine -o tsv/document.tsv tsv/document-*.tsv
+
+# Combine TSVs, render one PNG, then wrap that PNG in one PDF
+tsv-roundtrip --tsv tsv/document.tsv --png png/document.png -o document.pdf tsv/document-*.tsv
+
+# Use a smaller rendered preview without changing TSV coordinates
+tsv-roundtrip --scale 0.25 -o document-preview.pdf tsv/document-*.tsv
+```
+
 ### Split, remove pages, recombine
 ```bash
 # Split
