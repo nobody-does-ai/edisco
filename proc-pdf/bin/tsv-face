@@ -9,7 +9,7 @@ use Exporter qw(import);
 use File::Temp qw(tempdir);
 use GD;
 use GD::Image;
-use Getopt::Long qw(GetOptionsFromArray);
+use Getopt::WonderBra;
 use List::Util qw(max);
 use Nobody::Util;
 use Path::Tiny;

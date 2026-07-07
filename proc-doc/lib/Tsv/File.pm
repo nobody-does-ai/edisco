@@ -1,20 +1,20 @@
-package TsvFile;
+package Tsv::File;
 use common::sense;
 use Nobody::Util;
 sub json;
 use Nobody::JSON qw(json);
-use TsvGroup;
+use Tsv::Group;
 use List::Util qw(mesh);
 use Path::Tiny;
-our(@ISA)=qw(TsvGroup);
+our(@ISA)=qw(Tsv::Group);
 use vars qw( $d $y $q $p $e );
 use Tsv::Util;
-use TsvWord;
+use Tsv::Word;
 
 our($file);
 use Carp::Always;
 sub new {
-  die "!TsvFile" unless $_[0]->isa("TsvFile");
+  die "!TsvFile" unless $_[0]->isa("Tsv::File");
   die "!Path::Tiny" unless $_[1]->isa("Path::Tiny");
   my($class)=shift;
   my($hash)={ file=>shift };

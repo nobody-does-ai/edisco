@@ -1,13 +1,14 @@
-package TsvGroup;
+package Tsv::Group;
 use common::sense;
 use Tsv::Tsv;
 use Tsv::Util qw(tsv_parse);
 use Nobody::Util;
-our(@ISA)=qw(Tsv);
+our(@ISA)=qw(Tsv::Tsv);
+
 sub new {
-  die "!TsvGroup" unless $_[0]->isa("TsvGroup");
-  die "usage: TsvGroup::new( class hash ) (got: ".pp(@_).")" unless (
-    $_[0]->isa("TsvGroup") and @_==2 and ref($_[1]) eq 'HASH'
+  die "!Tsv::Group" unless $_[0]->isa("Tsv::Group");
+  die "usage: Tsv::Group::new( class hash ) (got: ".pp(@_).")" unless (
+    $_[0]->isa("Tsv::Group") and @_==2 and ref($_[1]) eq 'HASH'
   );
   my($class)=class(shift);
   my($hash)=shift;

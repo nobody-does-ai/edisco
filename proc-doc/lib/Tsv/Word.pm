@@ -6,7 +6,7 @@ $|++;
 package TsvWord;
 use common::sense;
 use Nobody::Util;
-use TsvRect;
+use Tsv::Rect;
 use Hash::Util;
 use autodie;
 use Nobody::PP;
