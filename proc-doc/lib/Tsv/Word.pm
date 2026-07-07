@@ -11,7 +11,7 @@ use Hash::Util;
 use autodie;
 use Nobody::PP;
 our(@VERSION) = qw( 0 1 0 );
-use Tsv;
+use Tsv::Tsv;
 our(@ISA)=qw(Tsv);
 our($DEBUG);
 BEGIN {

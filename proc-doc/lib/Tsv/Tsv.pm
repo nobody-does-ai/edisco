@@ -1,12 +1,12 @@
-package Tsv;
-use TsvRect;
+package Tsv::Tsv;
+use Tsv::Rect;
 for(qw(x1 x2 y1 y2 dx dy cx xy)){
   *{$_}=TsvRect->can($_);
 };
 use Nobody::Util;
 use Nobody::Util qw(sum);
 use common::sense;
-use TsvWord;
+use Tsv::Word;
 our(@ISA)=qw();
 our($DEBUG)=0;
 my(%word);

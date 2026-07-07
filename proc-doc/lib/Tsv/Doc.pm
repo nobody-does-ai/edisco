@@ -1,7 +1,7 @@
 package TsvDoc;
 use common::sense;
 use Nobody::Util;
-use Tsv;
+use Tsv::Tsv;
 use base 'Tsv';
 
 sub new {

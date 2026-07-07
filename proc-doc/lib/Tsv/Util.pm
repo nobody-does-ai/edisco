@@ -1,7 +1,7 @@
 package Tsv::Util;
 use Nobody::Util;
 use Scalar::Util qw(blessed);
-use Tsv;
+use Tsv::Tsv;
 use common::sense;
 require Exporter;
 Exporter->import;
