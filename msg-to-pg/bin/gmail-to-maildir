@@ -1,11 +1,11 @@
 #!/usr/bin/env perl
+use lib::dot;
 use FindBin qw($Dir);
 use Path::Tiny qw(path);
 BEGIN {
   chdir(path($Dir)->parent);
   system("pwd");
 };
-use lib::dot;
 #    BEGIN { use Module::Gather; };
 use common::sense;
 use Nobody::Util;
