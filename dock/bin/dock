@@ -8,33 +8,55 @@ use autodie;
 use Nobody::Util;
 use Nobody::PP;
 use WWW::Mechanize::Shell;
+use URI;
 our(@VERSION) = qw( 0 1 0 );
 # Header installed by /opt/bin/mkperl
-my ($url)="https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx";
+my ($url)=URI->new(
+  "https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx"
+);
 use WWW::Mechanize;
 use File::Temp qw(tempfile);
 
-# --- 1. INITIALIZE MECHANIZE ---
-# Mechanize handles cookies and session tracking out-of-the-box.
 my $mech = WWW::Mechanize->new(
     agent => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-    autocheck => 1 # Automatically dies with error messages if a page fails to load
+    autocheck => 1
 );
 # --- 2. NAVIGATE FROM THE PORTAL ROOT ---
-print "[Navigation] Loading portal landing page to establish cookie sequence...\n";
 $mech->get($url);
-
-# --- 3. CLICK THE PROBATE LINK ---
-print "[Navigation] Clicking the Probate Case Records link...\n";
-# Mechanize scans the DOM text automatically—no tree parsing required!
-eex( grep { $_->text =~ m{probate}i } $mech->links() );
-exit(0);
-# --- 4. ERROR RECOVERY LOOP ---
-my $max_attempts = 5;
+$url->query_form(ID=>200);
+my $max_try = 5;
 my $solved_text  = '';
 
-for (my $attempt = 1; $attempt <= $max_attempts; $attempt++) {
-    print "\n--- [Attempt $attempt of $max_attempts] Locating Challenge Asset ---\n";
+use HTML::TreeBuilder;
+my $tree = HTML::TreeBuilder->new();
+$tree->parse($mech->content);
+
+my(@js);
+sub script {
+  my($e)=shift;
+  push(@js,map { split m{\r*\n} } map { @$_ } $e->content);
+};
+sub trav {
+  my($e,$i)=@_;
+  $i="" unless defined $i;
+  if($e->tag eq "script") {
+    return script($e);
+  };
+  ddx("$i+".$e->tag, grep { defined } $e->attr("onload"));
+  if($e->tag eq "a"){
+    eex($e);
+  };
+  for $e( grep { ref } $e->content_list)  {
+    trav($e,"$i ");
+  };
+  ddx("$i-".$e->tag, grep { defined } $e->attr("onload"));
+};
+my($e)=$tree->root;
+trav($e);
+say "JS: ", $_ for @js;
+exit(0);
+for (my $n = 1; $n <= $max_try; $n++) {
+    print "\n--- [n $n of $max_try] Locating Challenge Asset ---\n";
     
     # Locate the image using the exact DOM ID from your HTML snippet
     my $img_link = $mech->find_image( id => 'search_samplecaptcha_CaptchaImage' );
