@@ -1,9 +1,11 @@
 package GDUtil;
 use Nobody::Util;
+use Nobody::PP;
+*eex=\&Nobody::PP::eex;
 use GD::Image;
 our(@EXPORT);
 BEGIN {
-  (@EXPORT)=qw( slice extract_slice stack_slices );
+  (@EXPORT)=qw( slice extract_slice stack_slices square );
 };
 require Exporter;
 *import=\&Exporter::import;
@@ -31,6 +33,37 @@ sub slice {
 #    
 #      return $slice;
 #    }
+sub fromData {
+  my($data)=shift;
+  return GD::Image->new($data);
+};
+sub GD::Image::selfpp {
+  join("","img",pp($_[0]->width, $_[0]->height),);
+};
+use GD::Simple;
+sub square {
+  my($w)=shift;
+  my($img)=GD::Image->new($w,$w);
+  $img->rectangle(0,0,10,10,0xff0000);
+  $img;
+};
+sub scale {
+  my($img,$mx,$my)=@_;
+  die "usage: scalar(img,x-factor [,y-factor])" unless defined $mx;
+  $my=$mx unless defined $my;
+  my($h,$w)=$img->getBounds();
+  eex( { h=>$h, w=>$w } );
+  my($res)=GD::Image->newTrueColor($h*$my,$w*$mx);
+  my($h,$w)=$res->getBounds();
+  eex( { h=>$h, w=>$w } );
+  $res->copyResampled($img,
+    0,0,
+    0,0,
+    $w*$mx, $h*$my,
+    $w, $h
+  );
+  return $res;
+};
 sub stack_slices {
   local (@_) = @_;
   die "stack_slices: need at least one slice" unless @_;
