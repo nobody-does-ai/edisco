@@ -3,112 +3,384 @@
 eval 'exec perl -x -wS $0 ${1+"$@"}'
   if 0;
 $|++;
+
+use lib "lib";
 use common::sense;
 use autodie;
+use feature qw(say);
 use Nobody::Util;
-use Nobody::PP;
-use WWW::Mechanize::Shell;
-use URI;
-our(@VERSION) = qw( 0 1 0 );
-# Header installed by /opt/bin/mkperl
-my ($url)=URI->new(
-  "https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx"
-);
-use WWW::Mechanize;
-use File::Temp qw(tempfile);
-
-my $mech = WWW::Mechanize->new(
-    agent => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-    autocheck => 1
-);
-# --- 2. NAVIGATE FROM THE PORTAL ROOT ---
-$mech->get($url);
-$url->query_form(ID=>200);
-my $max_try = 5;
-my $solved_text  = '';
-
+use HTML::TableExtract;
+use File::LibMagic;
+use GD;
+use GDUtil;
 use HTML::TreeBuilder;
-my $tree = HTML::TreeBuilder->new();
-$tree->parse($mech->content);
+use HTTP::Cookies;
+use Path::Tiny qw(path);
+use URI;
+use WWW::Mechanize;
 
-my(@js);
-sub script {
-  my($e)=shift;
-  push(@js,map { split m{\r*\n} } map { @$_ } $e->content);
+our (@VERSION) = qw( 0 1 0 );
+our (@cases) = qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
+my $magic = File::LibMagic->new;
+my $root_url   = URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx");
+my $search_url = URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Search.aspx?ID=200");
+my $node_id    = "100,101,102,104,105,106,107, 108, 109,110,114,115,120,125,135";
+my $node_desc  = "22nd Circuit Court";
+my $out_dir    = path("out");
+
+$out_dir->mkpath;
+
+sub get_mechs {
+  my (%cases);
+  for(@cases) {
+    my $case_no = normalize_case_number($_);
+    $cases{$case_no}=WWW::Mechanize->new(
+      agent     => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+      autocheck => 1,
+      cookie_jar => HTTP::Cookies->new,
+    );
+  };
+  \%cases;
 };
-sub trav {
-  my($e,$i)=@_;
-  $i="" unless defined $i;
-  if($e->tag eq "script") {
-    return script($e);
-  };
-  ddx("$i+".$e->tag, grep { defined } $e->attr("onload"));
-  if($e->tag eq "a"){
-    eex($e);
-  };
-  for $e( grep { ref } $e->content_list)  {
-    trav($e,"$i ");
-  };
-  ddx("$i-".$e->tag, grep { defined } $e->attr("onload"));
+
+sub main {
+  my(%cases)=%{get_mechs()};
+  my @pending = map { normalize_case_number($_) } @cases;
+
+  for my $case_no (@pending) {
+    my $mech = $cases{$case_no};
+    say "\n== $case_no ==";
+    enter_probate_search($mech);
+  }
+
+  while (@pending) {
+    my $sheet = save_captcha_sheet(\%cases, @pending);
+    my %captcha = prompt_for_captcha_batch($sheet, @pending);
+    my @retry;
+
+    for my $case_no (@pending) {
+      my $mech = $cases{$case_no};
+      my $answer = $captcha{$case_no} // "";
+
+      if (!length $answer) {
+        say "Skipping $case_no";
+        next;
+      }
+
+      eex({case=>$case_no, captcha=>$answer});
+      submit_case_search($mech, $case_no, $answer);
+      my $html = $mech->content;
+
+      save_page("search-$case_no.html", $html);
+      dump_tables("search-$case_no.tables.tsv", $html);
+
+      if (needs_captcha($html)) {
+        say "The site returned the search form for $case_no; the CAPTCHA was probably rejected.";
+        push @retry, $case_no;
+        next;
+      }
+
+      handle_search_result($mech, $case_no, $html);
+    }
+
+    @pending = @retry;
+  }
+}
+sub enter_probate_search {
+  my($mech)=shift;
+  say "Loading launch page: $root_url";
+  $mech->get($root_url);
+
+  say "Entering Civil, Family & Probate search: $search_url";
+  $mech->post($search_url, [
+    NodeID   => $node_id,
+    NodeDesc => $node_desc,
+  ]);
+
+  die "Search form did not load from $search_url\n"
+    unless $mech->content =~ /name=["']SearchParameters["']/i;
+}
+our($rl);
+INIT {
+  use Term::ReadLine;
+  $rl=Term::ReadLine->new("dock>");
 };
-my($e)=$tree->root;
-trav($e);
-say "JS: ", $_ for @js;
-exit(0);
-for (my $n = 1; $n <= $max_try; $n++) {
-    print "\n--- [n $n of $max_try] Locating Challenge Asset ---\n";
-    
-    # Locate the image using the exact DOM ID from your HTML snippet
-    my $img_link = $mech->find_image( id => 'search_samplecaptcha_CaptchaImage' );
-    
-    if (!$img_link) {
-        die "Fatal Error: BotDetect CAPTCHA element missing from page.";
-    }
-    
-    # Extract the absolute URL (Mechanize resolves relative paths automatically)
-    my $captcha_url = $img_link->url;
-    print "[Downloader] Fetching challenge image: $captcha_url\n";
-    
-    # Generate a secure temporary disk file path
-    my ($fh, $filename) = tempfile(SUFFIX => '.jpg', UNLINK => 1);
-    close $fh; # Close filehandle so Mech can write to the path cleanly
-    
-    # Download and save the asset within the active session context
-    $mech->get( $captcha_url, ':content_file' => $filename );
-    
-    # --- 5. EXECUTE TESSERACT OCR ---
-    print "[OCR] Executing Tesseract process alignment...\n";
-    my $ts_cmd = "tesseract \"$filename\" stdout --psm 7 -c tessedit_char_whitelist=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 2>/dev/null";
-    my $raw_ocr = `$ts_cmd`;
-    
-    if ($raw_ocr) {
-        $raw_ocr =~ s/\s+//g; # Strip trailing whitespace and layout breaks
-    }
-    
-    # Validate result length (BotDetect challenges are typically 4 or more letters)
-    if (defined($raw_ocr) && length($raw_ocr) >= 4) {
-        $solved_text = $raw_ocr;
-        print "[Success] Pattern accepted: $solved_text\n";
-        
-        # Bring Mechanize back to the main search page state so it is ready for form entry
-        $mech->back(); 
-        last;
-    } else {
-        print "[Recovery] Insufficient OCR output. Requesting fresh challenge package...\n";
-        
-        # Append &d=1 to force BotDetect to switch patterns inside your cookie session
-        my $reload_url = $captcha_url . "&d=1";
-        $mech->get($reload_url); 
-        
-        # Step back to the primary structural form page state
-        $mech->back(); 
-    }
+sub prompt_for_captcha {
+  my ($mech,$case_no) = @_;
+
+  while (1) {
+    my ($image_file) = save_captcha_image($mech,$case_no);
+    say "CAPTCHA image saved at: $image_file";
+    my($pid);
+
+    unless($pid=fork) {
+      exec("eom $image_file");
+      die "xxx";
+    };
+    for($_) {
+      $_=undef;
+      print "Enter CAPTCHA for $case_no, or r to reload, or q to quit: ";
+      while(!defined){
+        $_  = lc(join("",split(m{\s+},$rl->readline("prompt> ")//"")));
+        eex({input=>$_});
+        return $_ if defined and length > 3;
+        return undef if $_ eq 'r';
+        die "stopped by user" if $_ eq 'q';
+      };
+    };
+  }
 }
 
-die "\nFatal Error: Unable to solve CAPTCHA within limit thresholds." unless $solved_text;
+sub save_captcha_sheet {
+  my ($cases, @case_nos) = @_;
+  my @images;
 
-print "\n============================================\n";
-print "Final Verified Code for Next Step: $solved_text\n";
-print "============================================\n";
+  for my $case_no (@case_nos) {
+    my ($image_file, $img) = save_captcha_image($cases->{$case_no}, $case_no);
+    say "CAPTCHA image saved at: $image_file";
+    push @images, label_image($case_no, $img);
+  }
 
+  my $sheet = GDUtil::stack_slices(@images);
+  my $sheet_file = path("captchas.jpg");
+  $sheet_file->spew($sheet->jpeg);
+  say "CAPTCHA sheet saved at: $sheet_file";
 
+  open_image($sheet_file);
+  return $sheet_file;
+}
+
+sub prompt_for_captcha_batch {
+  my ($sheet_file, @case_nos) = @_;
+  my %captcha;
+
+  say "Read the CAPTCHA sheet top to bottom. Blank input skips that case.";
+  for my $case_no (@case_nos) {
+    my $answer = $rl->readline("$case_no captcha> ") // "";
+    $answer = lc(join("", split(m{\s+}, $answer)));
+    die "stopped by user" if $answer eq "q";
+    $captcha{$case_no} = $answer;
+  }
+
+  return %captcha;
+}
+
+sub label_image {
+  my ($label, $img) = @_;
+  my $font = GD::Font->Small;
+  my $label_h = $font->height + 8;
+  my $label_w = length($label) * $font->width + 8;
+  my $w = $img->width > $label_w ? $img->width : $label_w;
+  my $h = $img->height + $label_h + 6;
+
+  my $row = GD::Image->newTrueColor($w, $h);
+  my $white = $row->colorAllocate(255,255,255);
+  my $black = $row->colorAllocate(0,0,0);
+  my $gray = $row->colorAllocate(190,190,190);
+
+  $row->filledRectangle(0, 0, $w, $h, $white);
+  $row->string($font, 4, 4, $label, $black);
+  $row->line(0, $label_h - 1, $w, $label_h - 1, $gray);
+  $row->copy($img, 0, $label_h + 3, 0, 0, $img->width, $img->height);
+
+  return $row;
+}
+
+sub open_image {
+  my ($image_file) = @_;
+  my $pid = fork;
+  return if $pid;
+  exec("eom", "$image_file");
+  die "exec eom $image_file: $!";
+}
+
+sub save_captcha_image {
+  my ($mech,$case_no) = @_;
+
+  my $image = $mech->find_image(id => "search_samplecaptcha_CaptchaImage")
+    or die "CAPTCHA image not found on search page\n";
+
+  my $url = URI->new_abs($image->url, $mech->uri);
+  $url->query(($url->query || "") . "&d=" . time);
+
+  $mech->get($url);
+  my($img)=$mech->content();
+  $img=GDUtil::fromData($img);
+  $img=GDUtil::scale($img,6,6);
+  my $file = $out_dir->child("captcha-$case_no.jpg");
+  $file->spew($img->jpeg);
+  $mech->back;
+
+  return ($file, $img);
+}
+
+sub submit_case_search {
+  my ($mech, $case_no, $captcha) = @_;
+
+  $mech->form_name("SearchParameters");
+
+  $mech->set_fields(
+    CodeTextBox        => $captcha,
+    SearchBy           => "0",
+    CaseSearchMode     => "CaseNumber",
+    CaseSearchValue    => $case_no,
+    CaseStatusType     => "0",
+    SortBy             => "casenumber",
+    SearchType         => "CASE",
+    SearchMode         => "CASENUMBER",
+    NameTypeKy         => "",
+    BaseConnKy         => "",
+    StatusType         => "true",
+    ShowInactive       => "",
+    AllStatusTypes     => "true",
+    CaseCategories     => "",
+    RequireFirstName   => "",
+    CaseTypeIDs        => "",
+    HearingTypeIDs     => "",
+    SearchParams       => search_params_for_case($case_no),
+  );
+
+  $mech->click("SearchSubmit");
+}
+
+sub handle_search_result {
+  my ($mech, $case_no, $html) = @_;
+
+  my @links = extract_case_detail_links($mech,$html);
+  if (!@links) {
+    say "No CaseDetail links found for $case_no. Saved search HTML and table dump for inspection.";
+    return;
+  }
+
+  my $detail = best_detail_link($case_no, @links);
+  say "Fetching detail: $detail->{text} <$detail->{url}>";
+  $mech->get($detail->{url});
+
+  my $detail_html = $mech->content;
+  save_page("detail-$case_no.html", $detail_html);
+  save_page("detail-$case_no.txt", page_text($detail_html));
+  dump_tables("detail-$case_no.tables.tsv", $detail_html);
+
+  print_detail_summary($case_no, $detail_html);
+}
+
+sub search_params_for_case {
+  my ($case_no) = @_;
+
+  return join "||",
+    "SearchBy~~Search By:~~Case~~Case",
+    "CaseNumberOption~~Case Search Mode:~~CaseNumber~~Number",
+    "CaseSearchValue~~Case Number:~~$case_no~~$case_no",
+    "AllOption~~All~~0~~All",
+    "selectSortBy~~Sort By:~~Case Number~~Case Number";
+}
+
+sub needs_captcha {
+  my ($html) = @_;
+  return $html =~ /id=["']CodeTextBox["']/i
+      && $html =~ /search_samplecaptcha_CaptchaImage/i;
+}
+
+sub extract_case_detail_links {
+  my ($mech,$html) = @_;
+
+  my $tree = HTML::TreeBuilder->new_from_content($html);
+  my @links;
+
+  for my $a ($tree->look_down(_tag => "a")) {
+    my $href = $a->attr("href") // next;
+    next unless $href =~ /CaseDetail\.aspx\?CaseID=\d+/i;
+
+    my $text = clean_text($a->as_text);
+    push @links, {
+      text => $text || $href,
+      url  => URI->new_abs($href, $mech->uri)->as_string,
+    };
+  }
+
+  $tree->delete;
+
+  my %seen;
+  return grep { !$seen{$_->{url}}++ } @links;
+}
+
+sub best_detail_link {
+  my ($case_no, @links) = @_;
+
+  for my $link (@links) {
+    return $link if normalize_case_number($link->{text}) eq $case_no;
+  }
+
+  return $links[0];
+}
+
+sub print_detail_summary {
+  my ($case_no, $html) = @_;
+  my $text = page_text($html);
+
+  say "Saved detail outputs for $case_no.";
+
+  for my $label ("Case No.", "Case Type:", "Date Filed:", "Location:", "Judicial Officer:") {
+    if ($text =~ /(\Q$label\E[^\n]+)/) {
+      say "  " . clean_text($1);
+    }
+  }
+}
+
+sub dump_tables {
+  my ($name, $html) = @_;
+  my $file = $out_dir->child($name);
+  my $te = HTML::TableExtract->new(keep_html => 0);
+  $te->parse($html);
+
+  my @lines;
+  my $table_no = 0;
+  for my $table ($te->tables) {
+    $table_no++;
+    my $row_no = 0;
+    for my $row ($table->rows) {
+      $row_no++;
+      my @cells = map { clean_text($_ // "") } @$row;
+      next unless grep { length } @cells;
+      push @lines, join("\t", $table_no, $row_no, @cells);
+    }
+  }
+
+  $file->spew_utf8(join("", map { "$_\n" } @lines));
+}
+
+sub save_page {
+  my ($name, $content) = @_;
+  path($name)->spew($content);
+}
+
+sub page_text {
+  my ($html) = @_;
+  my $tree = HTML::TreeBuilder->new_from_content($html);
+  my $text = $tree->as_text("\n");
+  $tree->delete;
+
+  my @lines = grep { length } map { clean_text($_) } split /\n/, $text;
+  return join("\n", @lines) . "\n";
+}
+
+sub clean_text {
+  my ($text) = @_;
+  $text //= "";
+  $text =~ s/\x{a0}/ /g;
+  $text =~ s/\s+/ /g;
+  $text =~ s/^\s+|\s+$//g;
+  return $text;
+}
+
+sub normalize_case_number {
+  my ($case_no) = @_;
+  $case_no = clean_text($case_no);
+
+  if ($case_no =~ /^(\d{2})-(\d+)-([A-Za-z]{2})$/) {
+    return sprintf "%02d-%06d-%s", $1, $2, uc $3;
+  }
+
+  return uc $case_no;
+}
+main;
