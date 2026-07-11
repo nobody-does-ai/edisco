@@ -8,7 +8,7 @@ use autodie;
 use Getopt::Long qw(GetOptionsFromArray);
 use Path::Tiny;
 use Tsv::Draw qw(draw_tsv_centered tsv);
-use Tsv::File;
+use Tsv::Page;
 our(@VERSION) = qw( 0 1 0 );
 
 sub out_path {

@@ -2,18 +2,19 @@ package TsvDoc;
 use common::sense;
 use Nobody::Util;
 use Tsv::Tsv;
-use base 'Tsv';
+our(@ISA)=qw(Tsv::Tsv);
 
 sub new {
   my($class)=class(shift);
-  my($key)=shift;
-  my($pages)=shift;
-  my($self)=$class->SUPER::new({ key=>$key, pages=>$pages });
+  my(%arg);
+  my($self)=$class->SUPER::new(\%arg);
   $self;
 };
 sub page  {
-  my($pages)=$_[0]->{pages};
-
+  my($self)=shift;
+  my($page)=shift;
+  my($pages)=$self->{pages};
+  eex($pages);
 };
 sub key   { $_[0]->{key} };
 sub pages { $_[0]->{pages} };

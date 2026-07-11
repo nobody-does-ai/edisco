@@ -119,6 +119,7 @@ sub font_for_tsv {
   $tsv=tsv($tsv);
   my($target)=$opt{aspect} // tsv_aspect($tsv);
   my($sample)=$opt{sample} // tsv_sample_text($tsv,$opt{sample_size});
+  eex(\%opt);
   my(@font)=defined($opt{fonts}) ? @{$opt{fonts}} : font_files($opt{font_dir});
   my($best);
   for my $font(@font) {
@@ -166,14 +167,17 @@ sub draw_text_centered {
 sub draw_tsv_centered {
   my($tsv,%opt)=@_;
   $tsv=tsv($tsv);
+  eex($tsv);
   my($rect)=$tsv->rect;
-  die "!$rect" unless $rect;
+  die "!rect" unless $rect;
   my($img)=GD::Image->new(max(1,int($rect->x2+0.5)),max(1,int($rect->y2+0.5)),1);
   my($bg)=$img->colorAllocate(@{$opt{background} // [255,255,255]});
   $img->filledRectangle(0,0,$img->width,$img->height,$bg);
   my($fg)=$img->colorAllocate(@{$opt{foreground} // [0,0,0]});
   my($debug)=$img->colorAllocate(255,0,0);
   my($font)=$opt{font} // font_for_tsv($tsv,%opt);
+  my(@words)=tsv_words($tsv);
+  @words=sort { $a->y1 <=> $b->y1 } @words;
   for my $w(tsv_words($tsv)) {
     $img->rectangle($w->x1,$w->y1,$w->x2,$w->y2,$debug) if $opt{debug_boxes};
     draw_text_centered($img,$w->rect,$w->text,%opt,font=>$font,color=>$fg);

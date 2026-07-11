@@ -10,10 +10,24 @@ use Tsv::Word;
 our(@ISA)=qw();
 our($DEBUG)=0;
 my(%word);
-our($s,$c);
 sub new {
-  my($c,$s)=@_;
-  ($s,$c)=ref($c)?({%$c},ref$c):($s//{},$c);
+  my($c,$s)=shift;
+  if(ref($c)){
+    ($c,$s)=(ref($c),{%$s});
+  } else {
+    $s={};
+  };
+  our(%arg);
+  local(*arg)=$s;
+  while(@_){
+    if(ref($_[0]) eq 'HASH'){
+      unshift(@_, map { %$_ } shift);
+    } elsif (ref($_[0])) {
+    } else {
+      my($key,$val)=(shift,shift);
+      $arg{$key}=$val;
+    };
+  };
   bless($s,$c);
   $s;
 };
