@@ -35,7 +35,7 @@ BEGIN {
 my(@bad);
 sub new {
   local(@_)=@_;
-  die "usage: TsvWord->new(attrs)" unless @_==2;
+  die "usage: TsvWord->new(attrs) [@_]" unless @_==2 or @_==1;
   my($class)=class(shift);
   my($data)={ map{%$_}shift };
   for(grep { m{_num$} } %$data){

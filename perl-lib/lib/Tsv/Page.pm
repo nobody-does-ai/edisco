@@ -1,4 +1,4 @@
-package Tsv::File;
+package Tsv::Page;
 use common::sense;
 use Nobody::Util;
 sub json;
@@ -14,7 +14,7 @@ use Tsv::Word;
 our($file);
 use Carp::Always;
 sub new {
-  die "!TsvFile" unless $_[0]->isa("Tsv::File");
+  die "!TsvFile" unless $_[0]->isa("Tsv::Page");
   my($class)=shift;
   my($hash)={ splice(@_) };
   my $self=$class->SUPER::new($hash);
@@ -26,6 +26,15 @@ sub file {
   shift->{file};
 };
 use Carp::Always;
+sub save {
+  my($self)=shift;
+  my($file)=$self->file;
+  $file=shift if @_;
+  $file=path($file);
+  $file->move("$file.bak") if $file->exists;
+  my($page)=TsvWord->new({rect=>$self->rect});
+  eex($page);
+};
 sub load {
   my($self)=shift;
   my($file)=$self->file;

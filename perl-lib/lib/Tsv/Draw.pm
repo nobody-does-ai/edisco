@@ -10,7 +10,7 @@ use List::Util qw(max min);
 use Nobody::Util;
 use Path::Tiny;
 use Scalar::Util qw(blessed);
-use Tsv::File;
+use Tsv::Page;
 
 our @EXPORT_OK = qw(
   draw_tsv_centered
@@ -22,7 +22,7 @@ our @EXPORT_OK = qw(
 sub tsv {
   my($tsv)=@_;
   return $tsv if blessed($tsv) && $tsv->can("word") && $tsv->can("rect");
-  return Tsv::File->new(file=>path($tsv));
+  return Tsv::Page->new(file=>path($tsv));
 }
 
 sub tsv_words {

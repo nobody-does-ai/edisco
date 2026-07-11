@@ -283,14 +283,20 @@ sub pgs_to_tsv {
   my($tsv)=tsv_combine_names(@_);
   local(*tsv)=$tsv;
   for my $o(keys %tsv) {
-    my($full)=Tsv::File->new;
+    my($full)=Tsv::Page->new;
+    $full->{file}=$o;
     my($page)=1;
     my(@full);
     for (sort @{$tsv{$o}}) {
-      my($file)=Tsv::File->new(file=>path($_),page=>$page++);
+      my($file)=Tsv::Page->new(file=>path($_),page=>$page++);
       push(@full,@{$file->word});
+      eex($file->{rect});
+      $full->{rect}//=$file->{rect};
     };
     $full->word(\@full);
+    eex(\$full);
+    $DB::single=1;
+    $full->save();
   };
   sort keys %tsv;
 };
