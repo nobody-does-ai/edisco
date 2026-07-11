@@ -22,7 +22,7 @@ our @EXPORT_OK = qw(
 sub tsv {
   my($tsv)=@_;
   return $tsv if blessed($tsv) && $tsv->can("word") && $tsv->can("rect");
-  return Tsv::File->new(path($tsv));
+  return Tsv::File->new(file=>path($tsv));
 }
 
 sub tsv_words {

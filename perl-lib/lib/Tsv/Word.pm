@@ -52,6 +52,8 @@ sub new {
   bless($self,$class);
   $self;
 };
+sub page {
+};
 sub keys {
   return qw( text rect level );
 };

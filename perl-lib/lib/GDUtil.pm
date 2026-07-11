@@ -52,10 +52,8 @@ sub scale {
   die "usage: scalar(img,x-factor [,y-factor])" unless defined $mx;
   $my=$mx unless defined $my;
   my($h,$w)=$img->getBounds();
-  eex( { h=>$h, w=>$w } );
   my($res)=GD::Image->newTrueColor($h*$my,$w*$mx);
   my($h,$w)=$res->getBounds();
-  eex( { h=>$h, w=>$w } );
   $res->copyResampled($img,
     0,0,
     0,0,

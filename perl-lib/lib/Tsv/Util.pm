@@ -10,6 +10,7 @@ BEGIN {
   @EXPORT= qw(
   tsv_parse tsv_partition
   pdf_to_png pdf_to_pgs
+  pgs_to_tsv
   png_to_tsv pdf_page_count
   tsv_to_one rows_find group_text
   paths ref_cnt
@@ -198,10 +199,6 @@ sub paths {
   -e or die "$_ does not exist" for @_;
   @_ = map { safe_isa($_,'Path::Tiny') ? $_ : path($_) } @_;
   my($max)=max(map { length } @_);
-  say scalar(@_), " paths ($max)";
-  for(@_) {
-    say " => ", $_;
-  };
   @_;
 };
 sub ddx { goto \&eex };
@@ -266,6 +263,36 @@ sub pdf_to_png {
     exec("bin/pdf-to-png");
     die "exec:bin/pdf-to-png:$!";
   }
+};
+sub tsv_combine_names {
+  my(%tsv);
+  for(@_){
+    my($i)="$_";
+    my($dir,$base,$num,$ext)=m{^(.*)/(.*)-(\d\d\d)[.]([^.]*)$};
+    $_=path("$dir/$base-xxx.$ext");
+    $tsv{$_}{$i}=1;
+  }; 
+  for(values %tsv) {
+    $_=[ sort keys %$_ ];
+  };
+  my($tsv)={ %tsv };
+  $tsv;
+};
+sub pgs_to_tsv {
+  our(%tsv);
+  my($tsv)=tsv_combine_names(@_);
+  local(*tsv)=$tsv;
+  for my $o(keys %tsv) {
+    my($full)=Tsv::File->new;
+    my($page)=1;
+    my(@full);
+    for (sort @{$tsv{$o}}) {
+      my($file)=Tsv::File->new(file=>path($_),page=>$page++);
+      push(@full,@{$file->word});
+    };
+    $full->word(\@full);
+  };
+  sort keys %tsv;
 };
 sub png_to_tsv {
   die "usage: png_to_tsv(\$png)" unless @_;

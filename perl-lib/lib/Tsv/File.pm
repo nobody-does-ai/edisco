@@ -15,12 +15,11 @@ our($file);
 use Carp::Always;
 sub new {
   die "!TsvFile" unless $_[0]->isa("Tsv::File");
-  die "!Path::Tiny" unless $_[1]->isa("Path::Tiny");
   my($class)=shift;
-  my($hash)={ file=>shift };
+  my($hash)={ splice(@_) };
   my $self=$class->SUPER::new($hash);
   bless($self,$class);
-  $self->load;
+  $self->load if defined $self->file;
   $self;
 }
 sub file {
@@ -33,12 +32,15 @@ sub load {
   @_=$file->lines;
   my(@w);
   my(@c);
+  my($page)=$self->{page};
+  my($y)=0;
   for(@_){
     $_=[split];
     if(@c) {
       $_={mesh(\@c,$_)};
       $_=TsvWord->new($_);
       next unless defined;
+      $_->{page}//=$page;
       if($_->level==1) {
         $self->{rect}=$_->rect;
       } elsif ($_->level==5) {
@@ -49,7 +51,13 @@ sub load {
     };
   };
   @_=@w;
-  $self->word([ sort { $a->y1 <=> $b->y1 } grep { defined } @_ ]);
+  $self->word([ sort { 
+        ($a->page <=> $b->page )
+          or
+        ($a->y1 <=> $b->y1) 
+          or
+        ($a->x1 <=> $b->x1)
+      } grep { defined } @_ ]);
   $self;
 };
 sub rect {

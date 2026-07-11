@@ -11,7 +11,7 @@ use Data::Dumper;
 use Scalar::Util qw(blessed);
 BEGIN {
   # blessed imported from Scalar::Util above (builtin::blessed requires perl 5.36+)
-  @subs=qw(dd ddx ee eex pp ppx quote qquote loc); 
+  @subs=qw(dd ddx ee eex pp ppx quote qquote loc omsg emsg); 
 };
 use subs @subs;
 @EXPORT = @EXPORT_OK = @subs;
@@ -35,11 +35,11 @@ sub dd {
 }
 sub loc {
   my($idx)=0;
-  my($pkg, $file, $line);
+  my($pkg, $file, $line,$num);
   do {
-    ($pkg,$file,$line)=caller($idx++);
+    ($num,$pkg,$file,$line)=($idx,caller($idx++));
   } while($pkg eq 'Nobody::PP');
-  join(':',$file,$line,"@_");
+  join(':',$file,$line,$idx,"@_");
 };
 sub ppx {
   return loc(pp(@_));
@@ -56,11 +56,29 @@ $DEBUG = 0;
 
 use overload ();
 use vars qw(%seen %refcnt @dump @fixup %require $TRY_BASE64  $INDENT $LINEWIDTH);
-
-$TRY_BASE64 = 50 unless defined $TRY_BASE64;
-$INDENT = "  " unless defined $INDENT;
-$LINEWIDTH = 60 unless defined $LINEWIDTH;
-
+our(%opt);
+BEGIN {
+  $opt{LINEWIDTH}//=$ENV{COLUMNS};
+  $opt{LINEWIDTH}//=80;
+  $opt{INDENT}="  ";
+  $opt{TRY_BASE64}=1024*1024*1024;
+};
+{
+  package ScalarFunc;
+  sub TIESCALAR {
+    my($class)=shift;
+    my($sub)=shift;
+    my($self)={class=>$class,sub=>$sub};
+    bless($self,$class);
+  };
+  sub STORE {
+    die "read only";
+  };
+  sub FETCH {
+    my($self)=shift;
+    $self->{sub}->();
+  };
+};
 sub pp
 {
   local %seen;
@@ -71,7 +89,6 @@ sub pp
 
   my $name = "a";
   my @dump;
-
   for my $v (@_) {
     my $val = _pp($v, $name, [], tied($v));
     push(@dump, [$name, $val]);
@@ -124,6 +141,15 @@ sub dd {
 sub ddx {
   say ppx(@_);
 }
+sub omsg {
+  say STDOUT loc(@_);
+};
+sub msg {
+  say loc("@_");
+};
+sub emsg {
+  say STDERR loc(@_);
+};
 
 
 sub Path::Tiny::selfpp($) {
@@ -362,6 +388,7 @@ BEGIN {
       $seen{$id} = [$name, $idx];
     }
 
+          
     if ($class) {
       $pclass = $class;
       $pidx = @$idx;
@@ -506,6 +533,7 @@ BEGIN {
 
         push(@keys, $key);
         push(@vals, _pp($$val, $name, [@$idx, "{$key}"], $tied, $pclass, $pidx));
+        state($rec2);
       }
       my $nl = "";
       my $klen_pad = 0;
@@ -582,6 +610,11 @@ BEGIN {
     return $out;
   }
 }
+BEGIN {
+  tie $LINEWIDTH, 'ScalarFunc', sub { $opt{LINEWIDTH} };
+  tie $INDENT, 'ScalarFunc', sub { $opt{INDENT} };
+  tie $TRY_BASE64, 'ScalarFunc', sub { $opt{TRY_BASE64} };
+};
 1;
 
 =head1 NAME
