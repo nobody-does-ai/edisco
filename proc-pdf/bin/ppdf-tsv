@@ -27,7 +27,6 @@ sub err {
   say STDERR "@_";
 };
 sub fixup {
-  eex(\@_);
   local($_,*_)=@_;
   if($_) {
     my($max)=$_;
@@ -38,10 +37,31 @@ sub fixup {
   my($page)=$_[0];
   ($page->bottom,\@_);
 };
+sub tsv_to_png {
+  local(@_)=map { [split(m{([./])})] } @_;
+  for(@_) {
+    $_->[0]="png" if $_->[0] eq "tsv";
+    $_->[-1]="png" if $_->[-1] eq "tsv";
+    $_=join("",@$_);
+  };
+  @_;
+};
+sub png_to_pdf {
+  for(@_){
+    $_=[split(m{([/.])})];
+    $_->[0]="pdf" if $_->[0] eq "png";
+    $_->[-1]="pdf" if $_->[-1] eq "png";
+    $_=join("",@$_);
+  };
+  @_;
+};
 sub main {
-  @_ = paths(@_);
   local(@_)=@_;
+  @_ = paths(@_);
   @_=pdf_to_pgs(@_);
   @_=pdf_to_png(@_);
   @_=png_to_tsv(@_);
+  @_=pgs_to_tsv(@_);
+  @_=tsv_to_png(@_);
+#      @_=png_to_pdf(@_);
 }
