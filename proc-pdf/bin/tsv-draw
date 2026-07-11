@@ -16,17 +16,26 @@ sub out_path {
   return path("png",$p->basename(".tsv")."-draw.png");
 }
 
+#        my (@dir)=qw(
+#        /usr/share/fonts/truetype/dejavu
+#        /usr/share/fonts/truetype/liberation2
+#        /usr/share/fonts/truetype/freefont
+#        /usr/share/fonts/opentype
+#        );
+#        my($fon)=path("fon");
+#        $fon->mkdir unless $fon->exists;
+#        for(@dir) {
+#          for my $src(map{path($_)} glob("$_/*.ttf")){
+#            no autodie 'symlink';
+#            my($dst)=$src->basename;
+#            $dst=$fon->child($dst); 
+#            symlink($src,$dst);
+#          };
+#        };
 sub main {
   my(@arg)=@_;
-  my($out,$debug,$font_dir);
-  GetOptionsFromArray(
-    \@arg,
-    'o=s'=>\$out,
-    'font-dir=s'=>\$font_dir,
-    'debug-boxes!'=>\$debug,
-  ) or die "usage: tsv-draw [-o output.png] [--font-dir fon] [--debug-boxes] file.tsv ...\n";
+  my($out,$debug,$font_dir)=(undef,1,path("fon"));
   @arg=glob("tsv/*.tsv") unless @arg;
-  die "-o requires exactly one input\n" if defined($out) && @arg!=1;
   for my $file(@arg) {
     my($tsv)=tsv(path($file));
     my($of)=defined($out) ? path($out) : out_path($file);

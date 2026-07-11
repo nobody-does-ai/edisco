@@ -9,7 +9,7 @@ use Carp qw( cluck confess croak carp );
 use List::Util qw();
 use List::Util @List::Util::EXPORT_OK;
 use Nobody::PP;
-use Tsv::File;
+use Tsv::Page;
 use Tsv::Group;
 use Tsv::Rect;
 use Tsv::Word;
@@ -38,12 +38,18 @@ sub fixup {
   ($page->bottom,\@_);
 };
 sub tsv_to_png {
-  local(@_)=map { [split(m{([./])})] } @_;
+  local(@_)=@_;
   for(@_) {
+    my($i)=$_;
+    $_=[split(m{([./])})];
     $_->[0]="png" if $_->[0] eq "tsv";
+    $_->[2]=join('-','new',$_->[2]);
     $_->[-1]="png" if $_->[-1] eq "tsv";
     $_=join("",@$_);
+    my($o)=path($_);
+    eex( $i, $o );
   };
+  exit(0);
   @_;
 };
 sub png_to_pdf {
@@ -58,10 +64,15 @@ sub png_to_pdf {
 sub main {
   local(@_)=@_;
   @_ = paths(@_);
+  eex(\@_);
   @_=pdf_to_pgs(@_);
+  eex(\@_);
   @_=pdf_to_png(@_);
+  eex(\@_);
   @_=png_to_tsv(@_);
-  @_=pgs_to_tsv(@_);
+  eex(\@_);
   @_=tsv_to_png(@_);
+  eex(\@_);
+#      @_=tsv_to_png(@_);
 #      @_=png_to_pdf(@_);
 }
