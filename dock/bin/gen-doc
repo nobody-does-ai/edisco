@@ -1,0 +1,47 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use utf8;
+use lib "lib";
+use open ':std', ':encoding(UTF-8)';
+use common::sense;
+use autodie;
+use Nobody::Util;
+our(@VERSION) = qw( 0 1 0 );
+use Cairo;
+use Tsv::Rect;
+
+sub Cairo::Context::rect {
+  my($self)=shift;
+  my($r)=shift;
+  $self->rectangle($r->x1,$r->y1,$r->dx,$r->dy);
+};
+
+my $dpi=400;
+my ($w,$h)=(5, 5);
+
+my ($wpix)=$w*$dpi;
+my ($hpix)=$h*$dpi;
+
+my $surface = Cairo::ImageSurface->create ('argb32', $wpix, $hpix );
+$DB::single=1;
+my $cr = Cairo::Context->create ($surface);
+my($c)=0;
+my($r)=Tsv::Rect->new( { x1=>0, y1=>0, dx=>$wpix, dy=>$hpix } );
+for(1 .. 10) {
+  ++$c;
+  $DB::single=1;
+  $cr->rect($r);
+  $cr->set_source_rgb (($c%3==0)?255:0, ($c%3==1)?255:0, ($c%3==2)?255:0);
+  $cr->fill;
+  $cr->show_page;
+  eex($r);
+  $r->dx($r->dx-100);
+  eex($r);
+  $r->dy($r->dy-100);
+  eex($r);
+};
+
+$surface->write_to_png ('gen-doc.png');

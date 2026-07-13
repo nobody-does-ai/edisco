@@ -61,8 +61,8 @@ BEGIN {
 };
 sub main {
   system("rm -fr out");
-  #my @cases= qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
-  my @cases= qw( 25-001332-tv );
+  my @cases= qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
+  #my @cases= qw( 25-001332-tv );
   @cases = map { normalize_case_number($_) } @cases;
   my(%cases)=%{get_mechs(@cases)};
 
@@ -157,6 +157,7 @@ sub save_captcha_sheet {
 
   my $sheet = GDUtil::stack_slices(@images);
   my $sheet_file = path("out/captchas.jpg");
+  $sheet=GDUtil::scale($sheet,6,6);
   $sheet_file->touchpath->spew($sheet->jpeg);
   msg "CAPTCHA sheet saved at: $sheet_file";
 
@@ -170,7 +171,9 @@ sub prompt_for_captcha_batch {
   STDOUT->autoflush(1);
   STDERR->autoflush(1);
 
+  $DB::single=1;
   msg "Read the CAPTCHA sheet top to bottom. Blank input skips that case.";
+
   for my $case_no (@case_nos) {
     my $answer = $rl->readline("$case_no captcha> ") // "";
     $answer = lc(join("", split(m{\s+}, $answer)));
@@ -227,7 +230,6 @@ sub save_captcha_image {
   $mech->get($url);
   my($img)=$mech->content();
   $img=GDUtil::fromData($img);
-  $img=GDUtil::scale($img,6,6);
   my $file = path("out/captcha-$case_no.jpg");
   $file->touchpath->spew($img->jpeg);
   $mech->back;
@@ -369,8 +371,6 @@ sub print_detail_summary {
       }
     };
   }
-  say "SLEEP";
-  sleep(15);
 }
 
 sub dump_tables {
