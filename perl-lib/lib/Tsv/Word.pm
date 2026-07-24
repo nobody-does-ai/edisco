@@ -41,7 +41,7 @@ sub new {
   for(grep { m{_num$} } %$data){
     delete $data->{$_};
   };
-  $data->{rect}=TsvRect->new( $data );
+  $data->{rect}=Tsv::Rect->new( $data );
   my($self)=$data;
   if($self->{level}==5) {
     unless($self->{text} =~ /\S/){

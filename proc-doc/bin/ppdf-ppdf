@@ -19,24 +19,14 @@ use autodie;
 use common::sense;
 use feature qw(state);
 our(@VERSION) = qw( 0 1 0 );
-our(%file);
 sub main;
-@ARGV=glob("src/*.pdf") unless @ARGV;
+@ARGV=glob( "bld/*.pdf" ) unless @ARGV;
+@ARGV=glob( "src/*.pdf" ) unless @ARGV;
+@ARGV=map{path($_)}@ARGV;
 main(@ARGV);
 exit(0);
 sub err {
-  say STDERR "@_";
-};
-sub fixup {
-  local($_,*_)=@_;
-  if($_) {
-    my($max)=$_;
-    for(@_){
-      $_->top($max+$_->top);
-    };
-  };
-  my($page)=$_[0];
-  ($page->bottom,\@_);
+  say pp(@_);
 };
 sub tsv_to_png {
   local(@_)=@_;
@@ -53,7 +43,7 @@ sub tsv_to_png {
 };
 sub png_to_pdf {
   for(@_){
-    $_=[split(m{([/.])})];
+    $_=[split(m{([/.])},$_)];
     $_->[0]="pdf" if $_->[0] eq "png";
     $_->[-1]="pdf" if $_->[-1] eq "png";
     $_=join("",@$_);
@@ -61,15 +51,89 @@ sub png_to_pdf {
   @_;
 };
 sub pdf_info {
-  map { $_, qx(pdfinfo $_) } @_;
+  die ">1 files" unless @_==1;
+  my($file)=shift;
+  my($info)={};
+  $info->{file}=$file;
+  for(split m{\n+}, qx(pdfinfo $file)){
+    my($key,$val)=split(m{:\s*});
+    $key =~ s{ }{.}g;
+    $info->{$key}=$val;
+  };
+  return $info;
 };
 sub pdf_pages {
+  die ">1 files" unless @_==1;
   my($info)=pdf_info(shift);
+  return $info->{Pages};
+};
+{
+  my(@cmd)=qw(
+  gs -dSAFER -dBATCH -dNOPAUSE 
+  -sDEVICE=png16m 
+  -r300 
+  -dTextAlphaBits=4 
+  -dGraphicsAlphaBits=4 
+  );
+  my($fmt)=sub { sprintf q{ -sOutputFile=%s-%%03d.png }, shift };
+  sub pdf_to_pgs_raw {
+    my($if)=path(shift);
+    my($of)=$fmt->( $if->basename(".pdf\$") );
+    my($pid)=fork;
+    return $pid if $pid;
+    open(STDIN,"<",$if);
+    open(STDOUT,">".$if.".log");
+    exec @cmd,$of, $if;
+    die "@cmd";
+  };
+};
+our(%job);
+sub job {
+  my($i)=shift;
+  my($o)=shift;
+  my($s)=shift;
+  my($d)=sub {
+    my(@p);
+    for my $i(@$i) {
+      for my $o(@$o) {
+        push(@p,$s->($i, $o));
+      };
+    };
+    @p;
+  };
 };
 sub pdf_to_pgs {
-  while(@_){
-    my($pdf)=path(shift);
-    my($count)=pdf_pages($pdf);
+  die ">1 files" unless @_==1;
+  die "!bld ".pp(@_) unless join("",@_) =~ m{^bld/};
+  my($pdf)=shift;
+  my($pgs,@pgs,%pgs)=pdf_pages($pdf);
+  my($fmt)=$pdf;
+  for($fmt) {
+    s{[.]pdf$}{-%03d.pdf};
+  };
+  for(my $i=1;$i<$pgs;$i++){
+    push(@pgs,sprintf($fmt,$i));
+  };
+  my($i)=[$pdf];
+  my($o)=[@pgs];
+  $job{$i}{$o}=sub {
+    my($pid)=fork;
+    return $pid if $pid;
+    system(
+  };
+};
+sub pdf_to_pdf {
+  die ">1 files" unless @_==1;
+  my($sdir,$bas)=map { path($_->dirname), path($_->basename) } shift;
+  my($src)=$sdir->child($bas);
+  my($bdir)=path("bld");
+  my($bld)=$bdir->child($bas);
+  my($i)=[$src];
+  my($o)=[$bld];
+  for my $i(@$i) {
+    for my $o(@$o) {
+      symlink($o,$i) unless -e $o;
+    }
   }
 };
 sub pdf_to_png {
@@ -77,9 +141,15 @@ sub pdf_to_png {
 sub png_to_tsv {
 };
 sub main {
+  my(@job);
   local(@_)=@_;
   @_ = paths(@_);
-  pdf_to_pgs(@_);
-  pdf_to_png(@_);
-  png_to_tsv(@_);
+  eex(\@job);
+  push(@job,map { [ pdf_to_pdf($_) ] } @_);
+  eex(\@job);
+  push(@job,map { [ pdf_to_pgs($_) ] } @_);
+  eex(\@job);
+#      eex(\@_);
+#      pdf_to_png(@_);
+#      png_to_tsv(@_);
 }

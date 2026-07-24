@@ -1,5 +1,5 @@
 all:
-	./bin/ppdf-tsv
+	./bin/ppdf-ppdf
 
 clean:
 	tarup tsv pdf png

@@ -1,0 +1,86 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+$|++;
+use common::sense;
+use autodie;
+use Getopt::Long qw(GetOptionsFromArray);
+use Nobody::Util;
+use GDUtil qw(side_by_side);
+use Tsv::Draw qw(tsv tsv_words font_for_tsv tsv_aspect
+draw_tsv_centered
+);
+our(@VERSION) = qw( 0 1 0 );
+
+sub out_path {
+  my($file)=@_;
+  my($p)=path($file);
+  return path("png",$p->basename(".tsv")."-draw.png");
+}
+sub count {
+  @_=map { (ref($_)eq'ARRAY')?@$_:$_ } @_;
+  0+@_;
+};
+sub tsv_group {
+  my($tsv,$res)=shift;
+  my(@w)=@{$tsv->word};
+  @w = sort { $a->y1 <=> $b->y1 } @w;
+  my($b,@g,@gs)=-1;
+  my($show)=sub {
+    local($,)="  ";
+    say $b, "gs",count(@gs), "w",count(@w), "g",count(@g), "_",count(@_);
+    for(my $i=0;$i<@gs;$i++) {
+      my(@g)=map { $_->text } @{$gs[$i]};
+      say "@g";
+    };
+  };
+  while(1) {
+    last unless @w;
+    @g=shift(@w);
+    if($g[0]->text ne "POLLOCK"){
+      $show->(@_);
+      while(1) {
+        $b=max(map{$_->y2}@g);
+        say "b=$b";
+        local(@_)=grep2 { $_->y1 < $b } @w;
+        say "_=",scalar(@_);
+        $show->(@_);
+        last unless @_;
+      };
+    };
+    push(@gs,[sort { $a->x1 <=> $b->x1 } splice(@g)]);
+  };
+  say "done";
+  return $tsv;
+};
+sub main {
+  my(@arg)=@_;
+  my($out,$debug,$font_dir)=(undef,1,path("fon"));
+  @arg=sort glob("tsv/*.tsv") unless @arg;
+  my(%opt)=(
+    debug_boxes=>1,font_dir=>$font_dir
+  );
+  for my $file(@arg) {
+    $file=path($file);
+    my($tsv)=Tsv::Page->new(file=>$file);
+    my(@w1)=[$tsv->word,$tsv->rows];
+    eex(@w1);
+    my($png)=out_path($file);
+    my($old)="$png";
+    for($old){
+      s{-draw[.]}{.};
+      $old=GD::Image->newFromPng($old);
+    };
+    my($rect)=$tsv->rect;
+    $DB::single=1;
+    my($rows)=$tsv->rows;
+    my($img,$meta)=draw_tsv_centered($tsv,\%opt);
+    $img=side_by_side($img,$old);
+    eex($img);
+    $png->touchpath->spew_raw($img->png);
+    eex({file=>$file,png=>$png,font=>$meta->{font}});
+    last;
+  };
+}
+main(@ARGV) unless caller;

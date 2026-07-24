@@ -3,17 +3,18 @@
 eval 'exec perl -x -wS $0 ${1+"$@"}'
   if 0;
 $|++;
+use FindBin qw($Bin);
+BEGIN {
+  chdir($Bin);
+  chdir("..");
+}
+BEGIN {
+  use lib "lib";
+};
 use Nobody::Util;
 use Carp::Always;
 use Carp qw( cluck confess croak carp );
-use List::Util qw();
-use List::Util @List::Util::EXPORT_OK;
 use Nobody::PP;
-use Tsv::Page;
-use Tsv::Group;
-use Tsv::Rect;
-use Tsv::Word;
-use Tsv::Util;
 use autodie;
 use common::sense;
 use feature qw(state);
@@ -47,9 +48,7 @@ sub tsv_to_png {
     $_->[-1]="png" if $_->[-1] eq "tsv";
     $_=join("",@$_);
     my($o)=path($_);
-    eex( $i, $o );
   };
-  exit(0);
   @_;
 };
 sub png_to_pdf {
@@ -61,18 +60,26 @@ sub png_to_pdf {
   };
   @_;
 };
+sub pdf_info {
+  map { $_, qx(pdfinfo $_) } @_;
+};
+sub pdf_pages {
+  my($info)=pdf_info(shift);
+};
+sub pdf_to_pgs {
+  while(@_){
+    my($pdf)=path(shift);
+    my($count)=pdf_pages($pdf);
+  }
+};
+sub pdf_to_png {
+};
+sub png_to_tsv {
+};
 sub main {
   local(@_)=@_;
   @_ = paths(@_);
-  eex(\@_);
-  @_=pdf_to_pgs(@_);
-  eex(\@_);
-  @_=pdf_to_png(@_);
-  eex(\@_);
-  @_=png_to_tsv(@_);
-  eex(\@_);
-  @_=tsv_to_png(@_);
-  eex(\@_);
-#      @_=tsv_to_png(@_);
-#      @_=png_to_pdf(@_);
+  pdf_to_pgs(@_);
+  pdf_to_png(@_);
+  png_to_tsv(@_);
 }

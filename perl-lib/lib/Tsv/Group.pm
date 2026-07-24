@@ -1,24 +1,29 @@
 package Tsv::Group;
 use common::sense;
 use Tsv::Tsv;
+use Tsv::Rect;
 use Tsv::Util qw(tsv_parse);
 use Nobody::Util;
 our(@ISA)=qw(Tsv::Tsv);
 
 sub new {
   die "!Tsv::Group" unless $_[0]->isa("Tsv::Group");
-  die "usage: Tsv::Group::new( class hash ) (got: ".pp(@_).")" unless (
-    $_[0]->isa("Tsv::Group") and @_==2 and ref($_[1]) eq 'HASH'
-  );
   my($class)=class(shift);
-  my($hash)=shift;
+  if(!  safe_isa($class,'Tsv::Group') ) {
+    die "usage: Tsv::Group::new( class hash ) (got: ".pp(@_).")" 
+  };
+  my($hash)=shift//{};
+  die "not a hash" unless ref($hash)eq'HASH';
   for($hash->{file}){
-    $_=path($_) if defined;
+    if(defined) {
+      $_=path($_);
+    } else {
+      delete $hash->{file};
+    };
   };
+  my($word)=delete $hash->{word};
   my($self)=$class->SUPER::new($hash);
-  if(defined($self->{word})){
-    $self->word(delete $self->{word});
-  };
+  $self->word($word);
   $self;
 };
 {
@@ -42,9 +47,30 @@ sub line {
   die "no lines" unless defined $line;
   $line;
 };
+sub text {
+  my($self)=shift;
+  my($words)=$self->word;
+  my(@text)=map { $_->text } @$words;
+  join(" ",@text);
+};
 sub rect {
-  my($rect)=shift->{rect};
-  die "no rect" unless defined $rect;
-  $rect;
+  my($self)=shift;
+  if(!defined($self->{rect})) {
+    my($rect);
+    my($words)=$self->word;
+    if(scalar(@$words)) {
+      $rect=$rect=$words->[0]->rect->clone();
+      for my $word(@$words) {
+        my($more)=$word->rect;
+        eex($more,$rect,$rect->union($more));
+        $rect->union($more);
+        eex($rect);
+      }
+    };
+    $rect //= Tsv::Rect->new({x1=>0,x2=>0,y1=>0,y2=>0});
+    $self->{rect}=$rect;
+  };
+      
+  $self->{rect};
 };
 1;

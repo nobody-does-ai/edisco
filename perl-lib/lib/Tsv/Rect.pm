@@ -1,4 +1,4 @@
-package TsvRect;
+package Tsv::Rect;
 use common::sense;
 our(%key);
 use Carp qw(carp cluck croak confess);
@@ -16,49 +16,73 @@ BEGIN {
   @head=qw( top left width height );
   $_=1 for @head{+@head};
 };
-sub dy {
+sub yc {
   my($self)=shift;
-  die "usage: rect->dy()" if(@_);
-  return $self->{y2}-$self->{y1};
-};
-sub y1 {
-  my($self)=shift;
-  die unless $self->isa("TsvRect");
-  $self->{y1}=shift if @_;
-  return $self->{y1};
-};
-sub y2 {
-  my($self)=shift;
-  die unless $self->isa("TsvRect");
-  $self->{y2}=shift if @_;
-  return $self->{y2};
-};
-sub cy {
-  my($self)=shift;
-  die unless $self->isa("TsvRect");
+  if(@_) {
+    my($yd)=($self->y2-$self->y1);
+    my($yc)=shift;
+    $self->y1($yc-$yd/2);
+    $self->y2($yc-$yd/2);
+    eex($self);
+  };
   return int(($self->{y1}+$self->{y2})/2);
 };
-sub dx {
+sub xc {
   my($self)=shift;
-  die "usage: rect->dx()" if(@_);
+  if(@_) {
+    my($xd)=($self->x2-$self->x1);
+    my($xc)=shift;
+    $self->x1($xc-$xd/2);
+    $self->x2($xc+$xd/2);
+    eex($self);
+  };
+  return int(($self->{x1}+$self->{x2})/2);
+};
+sub yd {
+  my($self)=shift;
+  die unless $self->isa("Tsv::Rect");
+  if(@_){
+    my($yc)=$self->yc;
+    my($yd)=shift;
+    $self->{y1}=$yc-$yd/2;
+    $self->{y2}=$yc+$yd/2;
+  };
+  return $self->{y2}-$self->{y1};
+};
+sub xd {
+  my($self)=shift;
+  die unless $self->isa("Tsv::Rect");
+  if(@_){
+    my($xc)=$self->xc;
+    my($xd)=shift;
+    $self->x1($xc-$xd/2);
+    $self->x2($xc+$xd/2);
+  };
   return $self->{x2}-$self->{x1};
 };
 sub x1 {
   my($self)=shift;
-  die unless $self->isa("TsvRect");
+  die "type=".ref($self) unless $self->isa("Tsv::Rect");
   $self->{x1}=shift if @_;
   return $self->{x1};
 };
 sub x2 {
   my($self)=shift;
-  die unless $self->isa("TsvRect");
+  die unless $self->isa("Tsv::Rect");
   $self->{x2}=shift if @_;
   return $self->{x2};
 };
-sub cx {
+sub y1 {
   my($self)=shift;
-  die unless $self->isa("TsvRect");
-  return int(($self->{x1}+$self->{x2})/2);
+  die unless $self->isa("Tsv::Rect");
+  $self->{y1}=shift if @_;
+  return $self->{y1};
+};
+sub y2 {
+  my($self)=shift;
+  die unless $self->isa("Tsv::Rect");
+  $self->{y2}=shift if @_;
+  return $self->{y2};
 };
 
 BEGIN {
@@ -78,21 +102,36 @@ BEGIN {
 our(%del);
 BEGIN {
   %del=(
-    dx=>[qw( x1 x2 )],
-    dy=>[qw( y1 y2 )],
+    xd=>[qw( x1 x2 )],
+    yd=>[qw( y1 y2 )],
   );
-  $key{$_}="dx" for qw( w width dx );
-  $key{$_}="dy" for qw( h height dy );
-  *w=\&dx; *width=\&dx;
-  *h=\&dy; *height=\&dy;
+  $key{$_}="xd" for qw( w width xd dx );
+  $key{$_}="yd" for qw( h height yd dy );
+  *dx=\&xd; *w=\&xd; *width=\&xd;
+  *dy=\&yd; *h=\&yd; *height=\&yd;
+};
+{
+  $key{$_}="xc" for qw( xc cx );
+  *cx=\&xc;
+  *cy=\&yc;
+  $key{$_}="yc" for qw( yc cy );
 };
 our(%rect);
 sub new {
   local(@_)=@_;
-  die "usage: TsvRect->new({})" unless @_==2 and (
-    $_[0]->isa("TsvRect") and ref($_[1])eq'HASH'
+  my($class,$self)=shift;
+  if(ref($class)){
+    if(reftype($class) eq 'HASH') {
+      ($class,$self)=map { ref($_), $_ } $class;
+    } else {
+      die "reftype($class) ne 'HASH'";
+    };
+  };
+  die "usage: Tsv::Rect->new({})" unless (
+    (@_==2 && $_[0]->isa("Tsv::Rect") && ref($_[1])eq'HASH')
+      ||
+    (@_%2)
   );
-  my($class)=class(shift);
   my(%tmp);
   {
     local(*rect)=shift;
@@ -102,21 +141,21 @@ sub new {
       $tmp{$t}=delete $rect{$f};
     };
   };
-  if(defined($tmp{cy})) {
-    if(defined($tmp{dy})) {
-      my($cy,$dy)=map { delete $tmp{$_} } qw(cy dy);
-      $tmp{y1}=$tmp{cy}-$tmp{dy}/2;
-      $tmp{y2}=$tmp{cy}+$tmp{dy}/2;
-    }
+  if(defined($tmp{yc}) and defined($tmp{yd})) {
+    my($yc,$yd)=map { $tmp{$_} } qw(yc yd);
+    $tmp{y1}=$tmp{yc}-$tmp{yd}/2;
+    $tmp{y2}=$tmp{y1}+$tmp{yd};
+    delete $tmp{yc};
+    delete $tmp{yd};
   };
-  if(defined($tmp{cx})) {
-    if(defined($tmp{dx})) {
-      my($cx,$dx)=map { delete $tmp{$_} } qw(cx dx);
-      $tmp{x1}=$tmp{cx}-$tmp{dx}/2;
-      $tmp{x2}=$tmp{cx}+$tmp{dx}/2;
-    }
+  if(defined($tmp{xc}) and defined($tmp{xd})) {
+    my($xc,$xd)=map { $tmp{$_} } qw(xc xd);
+    $tmp{x1}=$tmp{xc}-$tmp{xd}/2;
+    $tmp{x2}=$tmp{x1}+$tmp{xd};
+    delete $tmp{xc};
+    delete $tmp{xd};
   };
-  for( [ qw(dx x1 x2) ], [ qw(dy y1 y2) ] ) {
+  for( [ qw(xd x1 x2) ], [ qw(yd y1 y2) ] ) {
     my($d,$a,$b)=@$_;
     if(defined($tmp{$d})){
       if(defined($tmp{$a})){
@@ -139,12 +178,12 @@ sub centered {
   $r{x2}+=$gx;
   $r{y1}-=$gy;
   $r{y2}+=$gx;
-  TsvRect->new( \%r );
-#      $dx+=$gx;
-#      $dy+=$gy;
-#      my($x1,$x2)=($cx-$dx,$cx+$dx);
-#      my($y1,$y2)=($cy-$dy,$cy+$dy);
-#      TsvRect->new(x1=>$x1,x2=>$x2,y1=>$y1,y2=>$y2);
+  Tsv::Rect->new( \%r );
+#      $xd+=$gx;
+#      $yd+=$gy;
+#      my($x1,$x2)=($xc-$xd,$xc+$xd);
+#      my($y1,$y2)=($yc-$yd,$yc+$yd);
+#      Tsv::Rect->new(x1=>$x1,x2=>$x2,y1=>$y1,y2=>$y2);
 };
 sub nsort {
   return sort { $a <=> $b } @_;
@@ -156,14 +195,12 @@ sub union {
   my(@v,@h);
   @_=map { $_->rect } @_;
   for(@_) {
-    ddx($_);
     push(@h,$_->left,$_->right);
     push(@v,$_->top,$_->bottom);
-    ddx([\@h,\@v]);
   };
   @h=nsort(@h);
   @v=nsort(@v);
-  return TsvRect->new({ 
+  return Tsv::Rect->new({ 
       left=>shift @h, top=>shift @v, right=>pop @h, bottom=>pop @v 
     });
 };
@@ -203,6 +240,13 @@ sub ltrb {
   my($self)=shift;
   return map { $_, $self->$_ } qw( left top right bottom );
 };
+sub selfpp {
+  my($self)=shift;
+  return sprintf (
+    "rect(ul=(%02d,%02d),c=(%02d,%02d),lr=(%02d,%02d),sz=[%02d,%02d])",
+    map { $self->$_ } qw( x1 y1 xc yc x2 y2 dx dy )
+  );
+};
 sub key {
   my($self)=shift;
   my($key)=shift;
@@ -213,14 +257,5 @@ sub key {
 };
 sub keys {
   return qw(x1 y1 x2 y2);
-};
-unless(caller){
-  package main;
-  use Nobody::Util;
-  TsvRect::import("main");
-  my(%d) = map { $_, int(rand(20)) } qw( x1 x2 y1 y2 );
-  $d{y2}+=40;
-  $d{x2}+=40;
-  my($rect)=TsvRect->new( \%d );
 };
 1;

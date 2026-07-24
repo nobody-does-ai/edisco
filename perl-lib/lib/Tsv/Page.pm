@@ -16,7 +16,11 @@ use Carp::Always;
 sub new {
   die "!TsvFile" unless $_[0]->isa("Tsv::Page");
   my($class)=shift;
+  warn "HOW ODD!" if @_%2;
   my($hash)={ splice(@_) };
+  if(exists($hash->{file})) {
+    die "null!" unless defined($hash->{file});
+  };
   my $self=$class->SUPER::new($hash);
   bless($self,$class);
   $self->load if defined $self->file;
@@ -34,6 +38,31 @@ sub save {
   $file->move("$file.bak") if $file->exists;
   my($page)=TsvWord->new({rect=>$self->rect});
   eex($page);
+};
+my sub unarr {
+  my($val)=shift;
+  if(ref($val)=='ARRAY'){
+    @{$val};
+  } else {
+    $val;
+  };
+};
+sub rows {
+  my($self)=shift;
+  unless(defined($self->{rows})) {
+    my(@rows)=map { unarr($_) } @{Tsv::Util::rows_find(@{$self->word})};
+    for(@rows) {
+      if(ref($_)ne 'ARRAY') {
+        $_=[$_];
+      };
+      $_=Tsv::Group->new({word=>$_});
+    };
+    for(@rows) {
+      say ref;
+    };
+    $self->{rows}=\@rows;
+  };
+  return $self->{rows};
 };
 sub load {
   my($self)=shift;

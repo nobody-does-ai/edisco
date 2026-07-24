@@ -2,6 +2,14 @@
 # vim: ts=2 sw=2 ft=perl
 package Nobody::Util;
 our (@ISA,@EXPORT,@EXPORT_OK,%EXPORT_TAGS,%EXP);
+use FindBin qw($Dir $Script);
+use Nobody::PP;
+BEGIN {
+  my(@path)=map { split m{/+} } $Dir,$Script;
+  if(join("/",@path) eq __FILE__) {
+  } else {
+  };
+};
 BEGIN {
   @ISA = qw(Exporter);
 };
@@ -21,6 +29,22 @@ my(%use);
 use Carp;
 use Carp @Carp::EXPORT_OK;
 sub serdate;
+sub to_prefix {
+  my($bin)=path($Dir);
+  if($bin->basename eq "bin"){
+    $bin=$bin->parent;
+  };
+  chdir($bin);
+  if(-d "lib/perl5") {
+    eval "use lib 'lib/perl5';";
+  };
+  if(-d "lib") {
+    eval "use lib 'lib';";
+  };
+};
+sub paths {
+  return map { path($_) } @_;
+};
 sub grep2(&\@){
   my($pred)=shift;
   my($y,$n)=([],[]);
@@ -93,6 +117,7 @@ BEGIN {
   add_use( strict=>'' );
   add_use( warnings=>'' );
 };
+use Data::Dumper;
 BEGIN {
   if ($] >= 5.036) {
     warnings->unimport('experimental::builtin');
@@ -119,6 +144,8 @@ BEGIN {
     ppx      safe_blessed  safe_can  safe_isa
     serdate  serial_maker  setfl     sum
     uniq     uri           vcmp      vsort
+    newer    older  paths
+    vcmp      vsort Dumper
     )
   );
 }
@@ -360,6 +387,16 @@ sub child_wait {
 # ---------------------------------------------------------------------------
 # File utilities
 # ---------------------------------------------------------------------------
+
+sub newer {
+  my $t = (stat shift)[9];
+  return !!grep { $t > (stat $_)[9] } @_;
+}
+
+sub older {
+  my $t = (stat shift)[9];
+  return !!grep { $t < (stat $_)[9] } @_;
+}
 
 sub file_id {
   die "useless use of file_id in void context" unless defined wantarray;

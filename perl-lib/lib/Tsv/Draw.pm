@@ -6,29 +6,43 @@ use Exporter qw(import);
 use FindBin qw($Bin);
 use GD;
 use GD::Image;
-use List::Util qw(max min);
 use Nobody::Util;
 use Path::Tiny;
-use Scalar::Util qw(blessed);
+use Tsv::Util;
 use Tsv::Page;
-
 our @EXPORT_OK = qw(
   draw_tsv_centered
   font_for_tsv
   tsv
   tsv_words
+  tsv_aspect
 );
 
 sub tsv {
   my($tsv)=@_;
-  return $tsv if blessed($tsv) && $tsv->can("word") && $tsv->can("rect");
-  return Tsv::Page->new(file=>path($tsv));
+  die "NO ARRAYS TO tsv()" if ref($tsv)eq'ARRAY';
+  die "tsv not defined" unless defined $tsv;
+  $tsv=path($tsv) unless ref($tsv);
+  if(safe_isa($tsv,'Path::Tiny')) {
+    $tsv=Tsv::Page->new(file=>$tsv);
+  };
+  die "fuck" unless blessed($tsv) && $tsv->can("word") && $tsv->can("rect");
+  return $tsv;
 }
 
 sub tsv_words {
+  die "tsv not defined" unless defined $_[0];
+  die "NO ARRAYS TO TSV_WORDS" if ref($_[0]) eq 'ARRAY';
   my($tsv)=tsv(shift);
-  return grep { defined($_) && defined($_->text) && $_->text =~ /\S/ } @{$tsv->word};
+  if(ref($tsv)eq'ARRAY') {
+    return @$tsv;
+  } else {
+    return grep { 
+      defined($_) && defined($_->text) && $_->text =~ /\S/ 
+    } @{$tsv->word};
+  }
 }
+
 
 sub text_chars {
   my($text)=@_;
@@ -38,9 +52,12 @@ sub text_chars {
 }
 
 sub tsv_aspect {
-  my($tsv)=@_;
+  my($tsv)=shift;
+  die "TSV to tsv_aspect" unless safe_isa($tsv,"Tsv::Page");
+  my @w=tsv_words($tsv);
   my($num,$den)=(0,0);
-  for my $w(tsv_words($tsv)) {
+  for my $w(@w) {
+    say $w->text;
     my($chars)=text_chars($w->text);
     my($rect)=$w->rect;
     next unless $chars && $rect->dx > 0 && $rect->dy > 0;
@@ -52,10 +69,12 @@ sub tsv_aspect {
 }
 
 sub tsv_sample_text {
-  my($tsv,$limit)=@_;
+  my($tsv,$limit)=shift;
+  $limit=shift;
   $limit //= 300;
   my($sample)="";
-  for my $w(tsv_words($tsv)) {
+  my(@w)=tsv_words($tsv);
+  for my $w(@w) {
     next unless text_chars($w->text);
     $sample .= $w->text;
     last if length($sample) >= $limit;
@@ -115,11 +134,11 @@ sub font_aspect {
 }
 
 sub font_for_tsv {
-  my($tsv,%opt)=@_;
-  $tsv=tsv($tsv);
+  my($tsv,%opt)=shift;
+  die "NO ARRAYS TO tsv()" if ref($tsv)eq'ARRAY';
+  %opt=splice(@_);
   my($target)=$opt{aspect} // tsv_aspect($tsv);
   my($sample)=$opt{sample} // tsv_sample_text($tsv,$opt{sample_size});
-  eex(\%opt);
   my(@font)=defined($opt{fonts}) ? @{$opt{fonts}} : font_files($opt{font_dir});
   my($best);
   for my $font(@font) {
@@ -163,23 +182,30 @@ sub draw_text_centered {
   my($y)=int($rect->y1 + $pad + ($dy-$box->{dy})/2 - $box->{y1} + 0.5);
   return $img->stringFT($color,$font,$pt,0,$x,$y,$text);
 }
-
 sub draw_tsv_centered {
-  my($tsv,%opt)=@_;
-  $tsv=tsv($tsv);
-  eex($tsv);
+  my($tsv)=tsv(shift);
+  die "non-tsv to traw_tsv_contered" unless safe_isa($tsv,"Tsv::Page");
+  my(%opt)=splice(@_);
   my($rect)=$tsv->rect;
   die "!rect" unless $rect;
-  my($img)=GD::Image->new(max(1,int($rect->x2+0.5)),max(1,int($rect->y2+0.5)),1);
-  my($bg)=$img->colorAllocate(@{$opt{background} // [255,255,255]});
+  my($x2)=max(int($rect->x2+0.5),1);
+  my($y2)=max(int($rect->y2+0.5),1);
+  my($img)=GD::Image->new($x2,$y2);
+  my($deb)=0;
+  my($bg)=$img->colorAllocate(255/2,255/2,255/2);
+  my(@deb)={
+    $img->colorAllocate(255,255,255/8*7),
+    $img->colorAllocate(    255,255/8*7,255),
+    $img->colorAllocate(        255/8*7,255,255),
+  };
   $img->filledRectangle(0,0,$img->width,$img->height,$bg);
-  my($fg)=$img->colorAllocate(@{$opt{foreground} // [0,0,0]});
+  my($fg)=$img->colorAllocate(255,255,255);
   my($debug)=$img->colorAllocate(255,0,0);
   my($font)=$opt{font} // font_for_tsv($tsv,%opt);
-  my(@words)=tsv_words($tsv);
-  @words=sort { $a->y1 <=> $b->y1 } @words;
-  for my $w(tsv_words($tsv)) {
-    $img->rectangle($w->x1,$w->y1,$w->x2,$w->y2,$debug) if $opt{debug_boxes};
+  my(@r)=@{$tsv->rows};
+  for my $r(@r) {
+    my($w)=$r;
+    $img->filledRectangle($w->x1,$w->y1,$w->x2,$w->y2,$debug);
     draw_text_centered($img,$w->rect,$w->text,%opt,font=>$font,color=>$fg);
   };
   return wantarray ? ($img,{ font=>$font, aspect=>tsv_aspect($tsv) }) : $img;

@@ -5,7 +5,7 @@ use Nobody::PP;
 use GD::Image;
 our(@EXPORT);
 BEGIN {
-  (@EXPORT)=qw( slice extract_slice stack_slices square );
+  (@EXPORT)=qw( slice extract_slice stack_slices square side_by_side );
 };
 require Exporter;
 *import=\&Exporter::import;
@@ -19,6 +19,19 @@ sub slice {
   $r->copy($im,0,0,0,$y1,$w,$h);
   return $r;
 }
+sub side_by_side {
+  shift if($_[0]eq'GDUtil');
+  die "usage: side_by_side(\$img1,\$img2)" unless @_==2;
+  my($lhs,$rhs)=(shift,shift);
+  my($lh,$rh)=map { $_->height } ($lhs,$rhs);
+  my($lw,$rw)=map { $_->width } ($lhs,$rhs);
+  my($res)=GD::Image->newTrueColor($lw+$rw,max($lh,$rh));
+  eex( $res->height, $lh, $rh );
+  eex( $res->width, $lw, $rw );
+  $res->copy($lhs, 0,   0, 0, 0, $lw, $lh);
+  $res->copy($rhs, $lw, 0, 0, 0, $rw, $rh);
+  $res;
+};
 #    sub extract_slice {
 #      my ($img, $start_y, $height) = @_;
 #      my ($w, $full_h) = $img->getBounds;
@@ -53,7 +66,7 @@ sub scale {
   $my=$mx unless defined $my;
   my($h,$w)=$img->getBounds();
   my($res)=GD::Image->newTrueColor($h*$my,$w*$mx);
-  my($h,$w)=$res->getBounds();
+  ($h,$w)=$res->getBounds();
   $res->copyResampled($img,
     0,0,
     0,0,

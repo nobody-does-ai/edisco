@@ -103,8 +103,11 @@ sub group_find {
 };
 sub rows_find {
   local(@_)=@_;
+  if(ref($_[0])eq'Tsv::Page'){
+    @_=@{tsv_words($_[0])};
+  };
   my(@rows);
-  my(@words)=map { @$_ } splice @_;
+  my(@words)=map { (ref($_)eq'ARRAY')?@$_:$_ } splice @_;
   while(@words) {
     my($row)= group_find(\@words);
     for $row ( [ words_merge($row) ] ) {
