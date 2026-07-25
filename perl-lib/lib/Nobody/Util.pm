@@ -467,6 +467,25 @@ sub deparse {
 
 our %seen;
 
+sub clone {
+  my $obj=shift;
+  if(reftype($obj)eq'HASH'){
+    $obj={ map { $_, clone($obj->{$_}) } keys %$obj };
+  } elsif(reftype($obj)eq'ARRAY') {
+    $obj=[ map { $obj->[$_] } keys @$obj ];
+  } elsif(reftype($obj)eq'SCALAR') {
+    my($tmp)=clone($$obj);
+    $obj=\$tmp;
+  } elsif(reftype($obj)eq'REF') {
+    my($tmp)=close($$obj);
+    $obj=\$tmp;
+  } elsif(reftype($obj)eq'GLOB') {
+    die "cannot do GLOB $obj";
+  } else {
+    $obj=$obj;
+  };
+  $obj;
+};
 sub methods {
   my $class = class(shift);
   local %seen;

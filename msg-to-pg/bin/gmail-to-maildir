@@ -1,4 +1,7 @@
 #!/usr/bin/env perl
+BEGIN {
+  $DB::single=1;
+};
 use lib::dot;
 use FindBin qw($Dir);
 use Path::Tiny qw(path);

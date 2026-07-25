@@ -1,1 +1,0 @@
-../proc-pdf/AGENTS.md
