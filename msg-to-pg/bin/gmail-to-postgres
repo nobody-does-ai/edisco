@@ -3,31 +3,41 @@ use strict;
 use warnings;
 use lib 'lib';
 use Gmail::Login;
+use Getopt::Long qw(GetOptions);
 use Mail::IMAPClient;
 use IO::Socket::SSL qw(SSL_VERIFY_PEER);
 use DBD::Pg qw(:pg_types);
 use Digest::SHA qw(sha256_hex);
 use Encode qw(decode FB_DEFAULT);
+use JSON::PP qw(encode_json);
 use Nobody::Util;
 use PgDb ();                     # Your existing module, unchanged.
+use constant SOURCE => 'gmail';  # Source data value, not a table/column prefix.
 
 # Initialize NEW tables in an EXISTING database (no Gmail connection):
-#   perl gmail_label_to_pg.pl --dbname mail_archive --init-db
+#   psql -d mail_archive -f schema.sql
+# Keep schema.sql and the three numbered table-definition files together.
 #
-# Download/resume (prompts for an app password if the environment lacks it):
-#   perl gmail_label_to_pg.pl --dbname mail_archive \
-#       --user you@gmail.com --label AAA_AllTrusts --verbose
+# Download/resume using your Gmail::Login credential loader:
+#   perl gmail-to-postgres --dbname mail_archive --verbose
+#   perl gmail-to-postgres --user you@gmail.com --label AAA_AllTrusts
+# The default label remains AAA_AllTrust (singular), as in your uploaded copy.
+# Gmail::Login::load($user) is expected to return one hashref with user/pass.
+# No password CLI option, environment fallback, or password logging is used.
 #
 # Alternatively use --dsn 'dbi:Pg:dbname=mail_archive;host=localhost'.
 # Without --dbname/--dsn, uses PgDb's default DSN / libpq environment.
 # Put PgDb.pm and its Nobody::* dependencies on PERL5LIB as usual.
 # Dependencies: your PgDb module, DBI, DBD::Pg, Mail::IMAPClient,
-# IO::Socket::SSL, and Term::ReadKey if using the password prompt.
+# IO::Socket::SSL, Gmail::Login, and Nobody::Util.
 #
 # Storage:
-#   gmail_messages: one row per (user_name, gm_msgid); original bytes in BYTEA.
-#   gmail_mailboxes: current UIDVALIDITY and last successful index scan.
-#   gmail_mailbox_uids: current label membership and UID -> Gmail-ID mapping.
+#   messages: one row per (source, user_name, external_id); original bytes in BYTEA.
+#   mailboxes: current UIDVALIDITY and last successful index scan.
+#   mailbox_uids: current label membership and UID -> Gmail-ID mapping.
+# This importer writes source='gmail', kind='email', content_type='message/rfc822'.
+# SMS and other importers can share messages without creating IMAP state.
+# Source-specific IMAP attributes are stored in messages.metadata (JSONB).
 #
 # Every run fully rescans the selected label's METADATA, atomically replaces
 # its current UID map, and downloads only bodies not already stored.
@@ -39,9 +49,9 @@ use PgDb ();                     # Your existing module, unchanged.
 # Use one consistent spelling of --user for a given Gmail account.
 #
 # No mbox escaping, newline normalization, or inserted headers are applied to
-# raw_rfc822. SHA-256 covers exactly the bytes returned by message_string().
+# raw_content. SHA-256 covers exactly the bytes returned by message_string().
 # message_id is a convenience copy of the first Message-ID header, unfolded
-# and decoded for PostgreSQL text; the authoritative bytes remain in raw_rfc822.
+# and decoded for PostgreSQL text; the authoritative bytes remain in raw_content.
 #
 # Gmail IDs are decimal TEXT, never floating-point or signed BIGINT values.
 # UIDs / UIDVALIDITY are uint32 values stored in PostgreSQL BIGINT.
@@ -55,25 +65,28 @@ use PgDb ();                     # Your existing module, unchanged.
 exit main() unless caller;
 
 sub main {
-    my ($user,$pass);
-    for(Gmail::Login::load('rich.freeman.paul@gmail.com')){
-      $user=$_->{user};
-      $pass=$_->{pass};
-    };
-    eex( [ $user, $pass ] );
+    my $user = 'rich.freeman.paul@gmail.com';
     my $label = 'AAA_AllTrust';
-    my ($dsn, $dbname, $init_db, $verbose, $help);
+    my ($dsn, $dbname, $verbose, $help);
     my $batch = 200;
+    GetOptions(
+        'user=s' => \$user, 'label=s' => \$label,
+        'dsn=s' => \$dsn, 'dbname=s' => \$dbname,
+        'batch=i' => \$batch, 'verbose|v' => \$verbose, 'help|h' => \$help,
+    ) or die "Use --help for usage\n";
     if ($help) {
-        print "Usage: $0 [--dbname NAME | --dsn DSN] --init-db\n",
-              "       $0 [--dbname NAME | --dsn DSN] --user EMAIL\n",
-              "          [--label AAA_AllTrusts] [--batch 200] [--verbose]\n";
+        print "Initialize tables separately: psql -d DATABASE -f schema.sql\n",
+              "Usage: $0 [--dbname NAME | --dsn DSN] [--user EMAIL]\n",
+              "       [--label AAA_AllTrust] [--batch 200] [--verbose]\n",
+              "Credentials are loaded by Gmail::Login::load(EMAIL).\n";
         return 0;
     }
     die "Unexpected arguments: @ARGV\n" if @ARGV;
     die "Choose --dbname or --dsn, not both\n"
         if defined($dbname) && defined($dsn);
     die "--batch must be positive\n" unless $batch > 0;
+    die "--user must not be empty\n" unless length $user;
+    die "--label must not be empty\n" unless length $label;
     if (defined $dbname) {
         die "Use --dsn for database names containing DSN punctuation\n"
             unless $dbname =~ /\A[A-Za-z0-9_.-]+\z/;
@@ -82,23 +95,16 @@ sub main {
     PgDb::set_dsn($dsn) if defined $dsn;
     my $dbh = PgDb::dbh();
     die "This script requires an AutoCommit connection\n" unless $dbh->{AutoCommit};
-    if ($init_db) {
-        init_schema($dbh);
-        print STDERR "Archive tables initialized; no Gmail connection made.\n";
-        return 0;
-    }
-    die "--user is required\n" unless length $user;
-    die "--pass is required\n" unless length $pass;
-    die "--label must not be empty\n" unless length $label;
-
-    # Fail on missing tables before asking for a Gmail password.
-    $dbh->do('SELECT user, gm_msgid, raw_rfc822 FROM messages LIMIT 0');
-    $dbh->do('SELECT user, mailbox, uidvalidity FROM mailboxes LIMIT 0');
-    $dbh->do('SELECT user, mailbox, uid FROM mailbox_uids LIMIT 0');
+    # Fail on missing tables before loading Gmail credentials.
+    $dbh->do('SELECT source, user_name, external_id, metadata, raw_content FROM messages LIMIT 0');
+    $dbh->do('SELECT source, user_name, mailbox, uidvalidity FROM mailboxes LIMIT 0');
+    $dbh->do('SELECT source, user_name, mailbox, uid FROM mailbox_uids LIMIT 0');
+    my $pass;
+    ($user, $pass) = load_login($user);
 
     # Serialize cooperating instances for this user, including different labels.
     # A session-level advisory lock is automatically released on disconnection.
-    my $lock_key = "gmail_label_to_pg:$user";
+    my $lock_key = 'message_archive:' . SOURCE . ":$user";
     my ($locked) = $dbh->selectrow_array(
         'SELECT pg_try_advisory_lock(hashtextextended(?, 0))', undef, $lock_key);
     die "Another archive run holds the lock for $user\n" unless $locked;
@@ -131,6 +137,18 @@ sub main {
     return $result;
 }
 
+sub load_login {
+    my ($requested_user) = @_;
+    my @records = Gmail::Login::load($requested_user);
+    die "Gmail::Login::load must return exactly one credential hashref\n"
+        unless @records == 1 && ref($records[0]) eq 'HASH';
+    my ($user, $pass) = @{$records[0]}{qw(user pass)};
+    die "Gmail::Login returned a missing or invalid user\n"
+        unless defined($user) && !ref($user) && length($user);
+    die "Gmail::Login returned a missing or invalid password\n"
+        unless defined($pass) && !ref($pass) && length($pass);
+    return ($user, $pass);
+}
 
 sub rebuild_uid_index {
     my ($imap, $user, $mailbox, $batch) = @_;
@@ -150,7 +168,7 @@ sub rebuild_uid_index {
     die "UID SEARCH failed: $search_error\n" if $search_error;
     my $new = {
         user => $user, mailbox => $mailbox, uidvalidity => "$validity",
-        uid_to_msgid => {}, msgid_to_uid => {}, metadata => {},
+        uid_to_external_id => {}, external_id_to_uid => {}, metadata => {},
     };
     while (@uids) {
         my @chunk = splice(@uids, 0, $batch);
@@ -164,9 +182,9 @@ sub rebuild_uid_index {
             die "Invalid Gmail ID for UID $uid\n"
                 unless defined($id) && $id =~ /\A[1-9][0-9]*\z/;
             $id = "$id";
-            die "Duplicate Gmail ID $id in mailbox\n" if exists $new->{msgid_to_uid}{$id};
-            $new->{uid_to_msgid}{"$uid"} = $id;
-            $new->{msgid_to_uid}{$id} = "$uid";
+            die "Duplicate Gmail ID $id in mailbox\n" if exists $new->{external_id_to_uid}{$id};
+            $new->{uid_to_external_id}{"$uid"} = $id;
+            $new->{external_id_to_uid}{$id} = "$uid";
             $new->{metadata}{"$uid"} = $row;
         }
     }
@@ -186,35 +204,38 @@ sub replace_uid_index {
     my ($user, $mailbox, $validity) = @{$index}{qw(user mailbox uidvalidity)};
     transaction($dbh, sub {
         # These are only derived mappings. No archived message is deleted.
-        $dbh->do('DELETE FROM mailbox_uids WHERE user_name=? AND mailbox=?',
-            undef, $user, $mailbox);
+        $dbh->do('DELETE FROM mailbox_uids WHERE source=? AND user_name=? AND mailbox=?',
+            undef, SOURCE, $user, $mailbox);
         $dbh->do(q{
-            INSERT INTO gmail_mailboxes (user_name, mailbox, uidvalidity)
-            VALUES (?, ?, ?)
-            ON CONFLICT (user_name, mailbox) DO UPDATE
+            INSERT INTO mailboxes (source, user_name, mailbox, uidvalidity)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (source, user_name, mailbox) DO UPDATE
             SET uidvalidity=EXCLUDED.uidvalidity, indexed_at=now()
-        }, undef, $user, $mailbox, $validity);
+        }, undef, SOURCE, $user, $mailbox, $validity);
         my $message = $dbh->prepare(q{
             INSERT INTO messages
-                (user_name, gm_msgid, gm_thrid, imap_internaldate, imap_labels)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (user_name, gm_msgid) DO UPDATE SET
-                gm_thrid=EXCLUDED.gm_thrid,
-                imap_internaldate=EXCLUDED.imap_internaldate,
-                imap_labels=EXCLUDED.imap_labels,
+                (source, user_name, external_id, kind, content_type, thread_id, metadata)
+            VALUES (?, ?, ?, 'email', 'message/rfc822', ?, ?::jsonb)
+            ON CONFLICT (source, user_name, external_id) DO UPDATE SET
+                thread_id=EXCLUDED.thread_id,
+                metadata=messages.metadata || EXCLUDED.metadata,
                 last_seen_at=now()
         });
         my $mapping = $dbh->prepare(q{
             INSERT INTO mailbox_uids
-                (user_name, mailbox, uidvalidity, uid, gm_msgid)
-            VALUES (?, ?, ?, ?, ?)
+                (source, user_name, mailbox, uidvalidity, uid, external_id)
+            VALUES (?, ?, ?, ?, ?, ?)
         });
-        for my $uid (sort { $a <=> $b } keys %{ $index->{uid_to_msgid} }) {
-            my $id = $index->{uid_to_msgid}{$uid};
+        for my $uid (sort { $a <=> $b } keys %{ $index->{uid_to_external_id} }) {
+            my $id = $index->{uid_to_external_id}{$uid};
             my $row = $index->{metadata}{$uid};
-            $message->execute($user, $id,
-                map { pg_text($row->{$_}) } qw(X-GM-THRID INTERNALDATE X-GM-LABELS));
-            $mapping->execute($user, $mailbox, $validity, $uid, $id);
+            my $metadata = encode_json({
+                imap_internaldate => pg_text($row->{INTERNALDATE}),
+                imap_labels => pg_text($row->{'X-GM-LABELS'}),
+            });
+            $message->execute(SOURCE, $user, $id,
+                pg_text($row->{'X-GM-THRID'}), $metadata);
+            $mapping->execute(SOURCE, $user, $mailbox, $validity, $uid, $id);
         }
     });
 }
@@ -223,38 +244,38 @@ sub sync_mailbox {
     my ($dbh, $imap, $user, $mailbox, $batch, $verbose) = @_;
     my $index = rebuild_uid_index($imap, $user, $mailbox, $batch);
     my ($old) = $dbh->selectrow_array(
-        'SELECT uidvalidity FROM gmail_mailboxes WHERE user_name=? AND mailbox=?',
-        undef, $user, $mailbox);
+        'SELECT uidvalidity FROM mailboxes WHERE source=? AND user_name=? AND mailbox=?',
+        undef, SOURCE, $user, $mailbox);
     warn "UIDVALIDITY changed ($old -> $index->{uidvalidity}); replacing UID mappings\n"
         if defined($old) && "$old" ne $index->{uidvalidity};
     replace_uid_index($dbh, $index);
 
     # NULL body means incomplete. Do not use highest UID as a download watermark.
     my $pending = $dbh->selectall_arrayref(q{
-        SELECT u.uid::text AS uid, u.gm_msgid
+        SELECT u.uid::text AS uid, u.external_id
         FROM mailbox_uids u
-        JOIN messages m USING (user_name, gm_msgid)
-        WHERE u.user_name=? AND u.mailbox=? AND u.uidvalidity=?
-          AND m.raw_rfc822 IS NULL
+        JOIN messages m USING (source, user_name, external_id)
+        WHERE u.source=? AND u.user_name=? AND u.mailbox=? AND u.uidvalidity=?
+          AND m.raw_content IS NULL
         ORDER BY u.uid
-    }, { Slice => {} }, $user, $mailbox, $index->{uidvalidity});
-    my $total = scalar keys %{ $index->{uid_to_msgid} };
+    }, { Slice => {} }, SOURCE, $user, $mailbox, $index->{uidvalidity});
+    my $total = scalar keys %{ $index->{uid_to_external_id} };
     printf STDERR "%d indexed; %d need bodies; %d already stored\n",
         $total, scalar(@$pending), $total - scalar(@$pending);
 
     # Use DBI prepared statements from PgDb::dbh rather than PgDb::insert/copy_bulk:
     # explicit PG_BYTEA binding preserves tabs, NULs, backslashes and newlines.
     my $save = $dbh->prepare(q{
-        UPDATE messages SET raw_rfc822=?, raw_sha256=?, message_id=?,
+        UPDATE messages SET raw_content=?, raw_sha256=?, message_id=?,
             downloaded_at=now()
-        WHERE user_name=? AND gm_msgid=? AND raw_rfc822 IS NULL
+        WHERE source=? AND user_name=? AND external_id=? AND raw_content IS NULL
     });
     my ($done, $failed) = (0, 0);
     while (@$pending) {
         my @chunk = splice(@$pending, 0, $batch);
         assert_uidvalidity($imap, $mailbox, $index->{uidvalidity});
         for my $row (@chunk) {
-            my ($uid, $id) = @{$row}{qw(uid gm_msgid)};
+            my ($uid, $id) = @{$row}{qw(uid external_id)};
             # Read-only selection + PEEK; original byte string is never rewritten.
             my $raw = $imap->message_string($uid);
             unless (defined $raw) {
@@ -267,8 +288,9 @@ sub sync_mailbox {
             $save->bind_param(1, $raw, { pg_type => PG_BYTEA });
             $save->bind_param(2, sha256_hex($raw));
             $save->bind_param(3, message_id_header($raw));
-            $save->bind_param(4, $user);
-            $save->bind_param(5, $id);
+            $save->bind_param(4, SOURCE);
+            $save->bind_param(5, $user);
+            $save->bind_param(6, $id);
             $save->execute();       # AutoCommit: body, hash, timestamp together.
             $done++;
             printf STDERR "\r%d bodies stored", $done if $verbose || $done % 50 == 0;
@@ -307,20 +329,6 @@ sub transaction {
         eval { $dbh->rollback };
         die $error;
     }
-}
-
-sub prompt_password {
-    my ($prompt) = @_;
-    eval { require Term::ReadKey; 1 }
-        or die "Install Term::ReadKey or set GMAIL_APP_PASSWORD\n";
-    die "Password prompt requires a terminal; set GMAIL_APP_PASSWORD\n" unless -t STDIN;
-    print STDERR $prompt;
-    local $SIG{INT} = sub { Term::ReadKey::ReadMode('restore'); die "\nInterrupted\n" };
-    Term::ReadKey::ReadMode('noecho');
-    chomp(my $pass = <STDIN> // '');
-    Term::ReadKey::ReadMode('restore');
-    print STDERR "\n";
-    return $pass;
 }
 
 1;

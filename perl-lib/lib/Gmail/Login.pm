@@ -9,9 +9,8 @@ BEGIN {
 sub load($) {
   my($data)=json->decode(qx(pass gmail | jq));
   my($user)=shift;
-  warn "user=$user\n";
+  die "no user" unless defined $user;
   my($pass)=$data->{$user};
-  warn "pass=$pass\n";
   die "no pass" unless defined $pass;
   { user=>$user, pass=>$pass };
 }
