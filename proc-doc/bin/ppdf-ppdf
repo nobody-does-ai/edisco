@@ -12,17 +12,13 @@ BEGIN {
   use lib "lib";
 };
 use Nobody::Util;
-use Carp::Always;
-use Carp qw( cluck confess croak carp );
-use Nobody::PP;
 use autodie;
 use common::sense;
-use feature qw(state);
 our(@VERSION) = qw( 0 1 0 );
 sub main;
 @ARGV=glob( "bld/*.pdf" ) unless @ARGV;
 @ARGV=glob( "src/*.pdf" ) unless @ARGV;
-@ARGV=map{path($_)}@ARGV;
+@ARGV=paths(@ARGV);
 main(@ARGV);
 exit(0);
 sub err {
@@ -119,7 +115,6 @@ sub pdf_to_pgs {
   $job{$i}{$o}=sub {
     my($pid)=fork;
     return $pid if $pid;
-    system(
   };
 };
 sub pdf_to_pdf {
@@ -141,14 +136,14 @@ sub pdf_to_png {
 sub png_to_tsv {
 };
 sub main {
-  my(@job);
-  local(@_)=@_;
-  @_ = paths(@_);
-  eex(\@job);
-  push(@job,map { [ pdf_to_pdf($_) ] } @_);
-  eex(\@job);
-  push(@job,map { [ pdf_to_pgs($_) ] } @_);
-  eex(\@job);
+  #  my(@job);
+  #  local(@_)=@_;
+  #  @_ = paths(@_);
+  #  eex(\@job);
+  #  push(@job,map { [ pdf_to_pdf($_) ] } @_);
+  #  eex(\@job);
+  #  push(@job,map { [ pdf_to_pgs($_) ] } @_);
+  #  eex(\@job);
 #      eex(\@_);
 #      pdf_to_png(@_);
 #      png_to_tsv(@_);

@@ -7,9 +7,7 @@ use FindBin qw($Dir);
 use Path::Tiny qw(path);
 BEGIN {
   chdir(path($Dir)->parent);
-  system("pwd");
 };
-#    BEGIN { use Module::Gather; };
 use common::sense;
 use Nobody::Util;
 use Nobody::JSON;
