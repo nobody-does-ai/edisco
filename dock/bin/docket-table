@@ -1,0 +1,83 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+use HTML::Entities qw(encode_entities);
+
+die "Usage: docket-table CASE-DETAIL.html > DOCKET.html\n" unless @ARGV == 1;
+my ($file) = @ARGV;
+die "Cannot read $file\n" unless -f $file && -r _;
+$file = "./$file" if $file !~ m{^/};
+open my $dump, '-|', 'links', '-dump', '-width', '132', '-codepage', 'UTF-8', $file
+  or die "Cannot start links: $!\n";
+binmode $dump, ':encoding(UTF-8)';
+binmode STDOUT, ':encoding(UTF-8)';
+
+my ($case_number, $in_events, $past_events, $date_column, $event);
+my @rows;
+while (my $line = <$dump>) {
+  $line =~ s/\x00//g;
+  $line =~ s/\s+\z//;
+  next if $line eq '';
+
+  if (!$in_events) {
+    $case_number = $1 if $line =~ /^\s*Case No\.\s+(.+)/;
+    $in_events = 1 if $line =~ /^\s*Events\s*&\s*Orders of the Court$/i;
+    next;
+  }
+
+  if ($line =~ /^\s*(?:Financial Information|Party Information|Related Case Information)$/i) {
+    $past_events = 1;
+  }
+  next if $past_events;
+
+  if ($line =~ /^( *)(\d{1,2}\/\d{1,2}\/\d{4})\s{2,}(.*)$/) {
+    my ($indent, $date, $description) = ($1, $2, $3);
+    $date_column //= length $indent;
+    if (length($indent) == $date_column) {
+      $event = { date => $date, lines => [$description] };
+      push @rows, $event;
+      next;
+    }
+  }
+
+  $line =~ s/^\s+//;
+  if (!$event || $line eq 'OTHER EVENTS AND HEARINGS') {
+    push @rows, { heading => $line };
+    undef $event;
+  } else {
+    push @{$event->{lines}}, $line;
+  }
+}
+close $dump or die "links failed for $file (status $?)\n";
+die "No dated docket entries found in $file\n" unless defined $date_column;
+
+my $title = encode_entities(
+  defined $case_number ? "Register of Actions - $case_number" : 'Register of Actions'
+);
+print <<"HTML";
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>$title</title>
+<style>
+body { font: 1rem/1.45 system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 64rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .45rem .65rem; border: 1px solid #bbb; text-align: left; vertical-align: top; }
+th { background: #eee; }
+td:first-child { white-space: nowrap; }
+</style>
+<h1>$title</h1>
+<table>
+<thead><tr><th scope="col">Date</th><th scope="col">Event or order</th></tr></thead>
+<tbody>
+HTML
+
+for my $row (@rows) {
+  if (exists $row->{heading}) {
+    print '<tr><td colspan="2"><strong>', encode_entities($row->{heading}), "</strong></td></tr>\n";
+    next;
+  }
+  print '<tr><td>', encode_entities($row->{date}), '</td><td>',
+    join("<br>\n", map { encode_entities($_) } @{$row->{lines}}), "</td></tr>\n";
+}
+print "</tbody>\n</table>\n</html>\n";

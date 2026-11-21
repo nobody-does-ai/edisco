@@ -3,16 +3,12 @@
 eval 'exec perl -x -wS $0 ${1+"$@"}'
   if 0;
 $|++;
-our($rl);
 use Carp::Always;
 BEGIN {
-  use Term::ReadLine;
-  use Term::ReadLine::Perl;
-  $rl=Term::ReadLine::Perl->new("dock>");
-};
-BEGIN {
-  open(STDOUT,"|tee stdout.log");
-  open(STDERR,">&STDOUT");
+  unless (($ARGV[0] // '') eq '--captcha-input') {
+    open(STDOUT,"|tee stdout.log");
+    open(STDERR,">&STDOUT");
+  }
   STDOUT->autoflush(1);
   STDERR->autoflush(1);
 };
@@ -22,14 +18,32 @@ use autodie;
 use Nobody::Util;
 use HTML::TableExtract;
 use File::LibMagic;
+use File::Temp ();
 use GD;
 use GDUtil;
+use Gtk3;
+use Glib::Object::Introspection;
+BEGIN {
+  Gtk3->init_check or die "Cannot open the GTK CAPTCHA window\n";
+};
 use HTML::TreeBuilder;
 use HTTP::Cookies;
+use JSON::PP qw(encode_json decode_json);
+use List::Util ();
 use Path::Tiny qw(path);
+use Term::ReadLine;
+use Term::ReadLine::Perl;
 use URI;
 use WWW::Mechanize;
-
+my $vte_ready = 0;
+BEGIN {
+  unless ($vte_ready) {
+    Glib::Object::Introspection->setup(
+      basename => 'Vte', version => '2.91', package => 'Vte',
+    );
+    $vte_ready = 1;
+  }
+};
 our (@VERSION) = qw( 0 1 0 );
 my $magic = File::LibMagic->new;
 my $root_url   = URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx");
@@ -54,6 +68,12 @@ sub get_mechs {
   sub msg {
     local($_)=pp(@_);
     say STDERR loc($_);
+    return;
+  };
+  sub ret {
+    my($res)=shift;
+    msg(@_);
+    return $res;
   };
 };
 BEGIN {
@@ -73,16 +93,12 @@ sub main {
   my(@pending)=@cases;
   while (@pending) {
     my $sheet = save_captcha_sheet(\%cases, @pending);
-    my $pid;
-    ($pid,$sheet)=@$sheet;
-    eex( {sheel=>$sheet, pid=>$pid } );
-    
-    my %captcha = prompt_for_captcha_batch($sheet, @pending);
-    kill 'SIGINT', $pid;
+    my $captcha = prompt_for_captcha_batch($sheet, @pending);
+    return unless defined $captcha;
 
     for my $case_no (splice @pending) {
       my $mech = $cases{$case_no};
-      my $answer = $captcha{$case_no} // "";
+      my $answer = $captcha->{$case_no};
       if (!length $answer) {
         msg "Skipping $case_no";
         next;
@@ -91,6 +107,7 @@ sub main {
       submit_case_search($mech, $case_no, $answer);
       my $html = $mech->content;
       save_page("out/search-$case_no.html", $html);
+      system("pandock out/search-$case_no.{html\\ -o,pdf}");
       dump_tables("out/search-$case_no.tables.tsv", $html);
 
       if (needs_captcha($html)) {
@@ -157,31 +174,28 @@ sub save_captcha_sheet {
 
   my $sheet = GDUtil::stack_slices(@images);
   my $sheet_file = path("out/captchas.jpg");
-  $sheet=GDUtil::scale($sheet,6,6);
+  $sheet = scale_to_fit($sheet);
   $sheet_file->touchpath->spew($sheet->jpeg);
   msg "CAPTCHA sheet saved at: $sheet_file";
 
-  my($pid)=open_image($sheet_file);
-  return [$pid,$sheet_file];
+  return $sheet_file;
 }
 
-sub prompt_for_captcha_batch {
-  my ($sheet_file, @case_nos) = @_;
+sub read_captcha_answers {
+  my ($result_file, @case_nos) = @_;
   my %captcha;
-  STDOUT->autoflush(1);
-  STDERR->autoflush(1);
-
-  $DB::single=1;
-  msg "Read the CAPTCHA sheet top to bottom. Blank input skips that case.";
+  my $rl = Term::ReadLine::Perl->new("dock");
+  say "Read the sheet top to bottom. Enter skips a case. Type q to quit.";
 
   for my $case_no (@case_nos) {
-    my $answer = $rl->readline("$case_no captcha> ") // "";
+    my $answer = $rl->readline("$case_no captcha> ");
+    return unless defined $answer;
     $answer = lc(join("", split(m{\s+}, $answer)));
-    die "stopped by user" if $answer eq "q";
+    return if $answer eq "q";
     $captcha{$case_no} = $answer;
   }
 
-  return %captcha;
+  path($result_file)->spew_raw(encode_json(\%captcha));
 }
 sub label_image {
   my ($label, $img) = @_;
@@ -210,12 +224,134 @@ sub label_image {
   return $row;
 }
 
-sub open_image {
-  my ($image_file) = @_;
-  my $pid = fork;
-  return $pid if $pid;
-  exec("eom", "$image_file");
-  die "exec eom $image_file: $!";
+sub prompt_for_captcha_batch {
+  my ($image_file, @case_nos) = @_;
+
+  my $temp = File::Temp->newdir;
+  my $result_file = path("$temp", "answers.json");
+
+  my $window = Gtk3::Window->new('toplevel');
+  $window->set_title('Docket CAPTCHAs');
+#      $window->set_default_size(820, 760);
+
+  my $pane = Gtk3::Paned->new('vertical');
+  my ($iw, $ih) = add_captcha_image($pane, $image_file);
+
+  my $terminal = Vte::Terminal->new;
+  $terminal->set_size(80, 6);                    # short terminal, ~6 rows
+  $pane->pack2($terminal, 0, 0);
+
+  my $screen = Gtk3::Gdk::Screen::get_default;
+  my ($sw, $sh) = ($screen->get_width, $screen->get_height);
+  my $term_h = 140;                              # keep in sync with check_fits
+  my $win_w  = List::Util::min($iw + 20, $sw - 40);
+  my $win_h  = List::Util::min($ih + $term_h, $sh - 80);
+
+  $window->set_default_size($win_w, $win_h);
+  $pane->set_position($win_h - $term_h);         # image gets everything above
+  $window->add($pane);
+
+  my $status;
+  $terminal->signal_connect('child-exited' => sub {
+    ($status) = $_[1];
+    $window->destroy;
+  });
+  $window->signal_connect(destroy => sub { Gtk3->main_quit });
+  my ($started, $pid) = $terminal->spawn_sync(
+    [], undef,
+    [$^X, "" . path($0)->absolute, '--captcha-input', "$result_file", @case_nos],
+    undef, [], undef, undef, undef,
+  );
+  die "Could not start the CAPTCHA prompt\n" unless $started;
+  $window->show_all;
+  $terminal->grab_focus;
+  Gtk3->main;
+  unless (defined $status) {
+    kill 'TERM', $pid;
+    return;
+  }
+  die "CAPTCHA prompt exited with status $status\n" if $status;
+  return unless $result_file->exists;
+  return decode_json($result_file->slurp_raw);
+}
+
+#    sub add_captcha_image {
+#      my ($pane, $image_file) = @_;
+#      my $original = Gtk3::Gdk::Pixbuf->new_from_file("$image_file");
+#      my $image = Gtk3::Image->new;
+#      $image->set_valign('start');
+#      my $viewport = Gtk3::Viewport->new(undef, undef);
+#      $viewport->add($image);
+#    #      $pane->set_policy('automatic', 'always');
+#      $pane->add($viewport);
+#    
+#      my $display_width = 0;
+#      my $resize = sub {
+#        my ($width) = @_;
+#        my $original_width = $original->get_width;
+#        $width = $original_width if $width > $original_width;
+#        return if $width <= 1 || $width == $display_width;
+#        $display_width = $width;
+#        my $height = int($original->get_height * $width / $original_width + 0.5);
+#        $image->set_from_pixbuf($original->scale_simple($width, $height, 'bilinear'));
+#      };
+#      $resize->(760);
+#      $viewport->signal_connect('size-allocate' => sub {
+#        my ($widget, $allocation) = @_;
+#        $resize->($allocation->{width});
+#      });
+#    }
+
+sub add_captcha_image {
+  my ($pane, $image_file) = @_;
+  my $orig = Gtk3::Gdk::Pixbuf->new_from_file("$image_file");
+  my ($ow, $oh) = ($orig->get_width, $orig->get_height);
+
+  my $area = Gtk3::DrawingArea->new;
+  $area->set_size_request(1, 1);          # lets the pane shrink below image size
+
+  my ($cache, $cw, $ch);
+  $area->signal_connect(draw => sub {
+    my ($w, $cr) = @_;
+    my ($aw, $ah) = ($w->get_allocated_width, $w->get_allocated_height);
+    my $s = List::Util::min($aw / $ow, $ah / $oh, 1);   # fit; never zoom in
+    my ($tw, $th) = (List::Util::max(1, int($ow * $s + .5)),
+                     List::Util::max(1, int($oh * $s + .5)));
+
+    if (!$cache || $cw != $tw || $ch != $th) {
+      $cache = ($s == 1) ? $orig : $orig->scale_simple($tw, $th, 'hyper');
+      ($cw, $ch) = ($tw, $th);
+    }
+    Gtk3::Gdk::cairo_set_source_pixbuf($cr, $cache,
+      int(($aw - $tw) / 2), 0);             # center horizontally
+    $cr->paint;
+    return 0;
+  });
+
+  $pane->pack1($area, 1, 1);                # resize=1, shrink=1
+  return ($ow, $oh);
+}
+
+sub check_fits {
+  my ($w, $h) = @_;
+  my $screen = Gtk3::Gdk::Screen::get_default;
+  my $max_w  = $screen->get_width  - 40;
+  my $max_h  = $screen->get_height - 80 - 140;   # 140 = $term_h in the prompt sub
+  die "too big: ${w}x${h} > ${max_w}x${max_h}\n"
+    if $w > $max_w or $h > $max_h;
+}
+
+sub scale_to_fit {
+  my ($sheet) = @_;
+  for my $f (reverse 1 .. 10) {
+    my $scaled = eval {
+      check_fits($sheet->width * $f, $sheet->height * $f);
+      GDUtil::scale($sheet, $f, $f);
+    };
+    return $scaled if $scaled;
+    msg "scale ${f}x doesn't fit; trying smaller";
+  }
+  die "CAPTCHA sheet doesn't fit the screen even at 1x\n";
 }
 
 sub save_captcha_image {
@@ -270,7 +406,7 @@ sub handle_search_result {
   my ($mech, $case_no, $html) = @_;
 
   my @links = extract_case_detail_links($mech,$html);
-  if (!@links) {
+  unless (@links) {
     msg "No CaseDetail links found for $case_no. Saved search HTML and table dump for inspection.";
     return;
   }
@@ -431,7 +567,12 @@ sub normalize_case_number {
 
   return uc $case_no;
 }
-main;
+if (($ARGV[0] // '') eq '--captcha-input') {
+  shift @ARGV;
+  read_captcha_answers(@ARGV);
+} else {
+  main;
+}
 #    sub prompt_for_captcha {
 #      my ($mech,$case_no) = @_;
 #    
