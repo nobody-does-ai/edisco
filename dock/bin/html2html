@@ -1,21 +1,24 @@
 #!/usr/bin/perl
 use strict;
 use warnings;
+use Nobody::Util;
 use Encode qw(decode FB_CROAK LEAVE_SRC);
 use HTML::Encoding qw(encoding_from_html_document);
 use HTML::TreeBuilder;
 use Path::Tiny qw(path);
 
-die "Usage: html2html ORIGINAL.html\nWrites out.html in the current directory.\n"
-  unless @ARGV == 1;
+#    die "Usage: html2html ORIGINAL.html\nWrites out.html in the current directory.\n"
+#      unless @ARGV == 1;
 
-my $source = path($ARGV[0]);
-my $output = path('out.html');
-if ($output->exists && $source->realpath eq $output->realpath) {
-  die "Supply the original HTML as input. out.html is the output.\n";
-}
-
-my $bytes = $source->slurp_raw;
+#    my $source = path($ARGV[0]);
+#    my $output = path('out.html');
+#    if ($output->exists && $source->realpath eq $output->realpath) {
+#      die "Supply the original HTML as input. out.html is the output.\n";
+if(-t 0) { ## no critic
+  my($file)=glob("*.new.html");
+  open(STDIN,"<",$file);
+};
+my $bytes = join("",<STDIN>);
 my $charset = encoding_from_html_document($bytes);
 my $html = defined $charset
   ? decode($charset, $bytes, FB_CROAK | LEAVE_SRC)
@@ -56,5 +59,5 @@ $tree->traverse(sub {
 my $clean = $tree->as_HTML(undef, '  ', {});
 # Keep the output self-contained without adding a charset attribute.
 $clean =~ s/([^\x00-\x7F])/'&#' . ord($1) . ';'/ge;
-$output->spew_raw("<!doctype html>\n$clean\n");
+say("<!doctype html>\n$clean\n");
 $tree->delete;

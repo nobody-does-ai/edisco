@@ -11,6 +11,7 @@ use Nobody::Path;
 use Env qw( @PATH @PERL5LIB $HOME );
 our(@VERSION) = qw( 0 1 0 );
 my($path)=path(__FILE__)->parent;
+chdir($path->parent);
 eex($path);
 my($pwd)=path(".");
 $ENV{OLD_PATH}=join(":",@PATH);

@@ -2,16 +2,10 @@
 # vim: ts=2 sw=2 ft=perl
 eval 'exec perl -x -wS $0 ${1+"$@"}'
   if 0;
+use strict;
+use feature 'signatures';
 $|++;
 use Carp::Always;
-BEGIN {
-  unless (($ARGV[0] // '') eq '--captcha-input') {
-    open(STDOUT,"|tee stdout.log");
-    open(STDERR,">&STDOUT");
-  }
-  STDOUT->autoflush(1);
-  STDERR->autoflush(1);
-};
 use lib "lib";
 use common::sense;
 use autodie;
@@ -23,6 +17,9 @@ use GD;
 use GDUtil;
 use Gtk3;
 use Glib::Object::Introspection;
+my($script)=path(__FILE__);
+my($bin)=$script->parent;
+my($html2)=$bin->child("html2html");
 BEGIN {
   Gtk3->init_check or die "Cannot open the GTK CAPTCHA window\n";
 };
@@ -81,7 +78,7 @@ BEGIN {
 };
 sub main {
   system("rm -fr out");
-  my @cases= qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
+  my @cases= qw( 25-001332-tv ); #26-000195-tv 26-000196-tv 26-000667-tv );
   #my @cases= qw( 25-001332-tv );
   @cases = map { normalize_case_number($_) } @cases;
   my(%cases)=%{get_mechs(@cases)};
@@ -106,9 +103,9 @@ sub main {
 
       submit_case_search($mech, $case_no, $answer);
       my $html = $mech->content;
-      save_page("out/search-$case_no.html", $html);
-      system("pandock out/search-$case_no.{html\\ -o,pdf}");
-      dump_tables("out/search-$case_no.tables.tsv", $html);
+#          save_page("out/search-$case_no.html", $html);
+#          system("pandoc out/search-$case_no.{html\\ -o,pdf}");
+#          dump_tables("out/search-$case_no.tables.tsv", $html);
 
       if (needs_captcha($html)) {
         msg "The site returned the search form for $case_no;";
@@ -147,8 +144,7 @@ sub HTML::Element::as_text_del {
     }
     return $text;
 }
-sub enter_probate_search($$$) {
-  my($mech,$url,$search)=@_;
+sub enter_probate_search($mech,$url,$search) {
   msg "Loading launch page: $url";
   $mech->get($url);
 
@@ -275,33 +271,6 @@ sub prompt_for_captcha_batch {
   return decode_json($result_file->slurp_raw);
 }
 
-#    sub add_captcha_image {
-#      my ($pane, $image_file) = @_;
-#      my $original = Gtk3::Gdk::Pixbuf->new_from_file("$image_file");
-#      my $image = Gtk3::Image->new;
-#      $image->set_valign('start');
-#      my $viewport = Gtk3::Viewport->new(undef, undef);
-#      $viewport->add($image);
-#    #      $pane->set_policy('automatic', 'always');
-#      $pane->add($viewport);
-#    
-#      my $display_width = 0;
-#      my $resize = sub {
-#        my ($width) = @_;
-#        my $original_width = $original->get_width;
-#        $width = $original_width if $width > $original_width;
-#        return if $width <= 1 || $width == $display_width;
-#        $display_width = $width;
-#        my $height = int($original->get_height * $width / $original_width + 0.5);
-#        $image->set_from_pixbuf($original->scale_simple($width, $height, 'bilinear'));
-#      };
-#      $resize->(760);
-#      $viewport->signal_connect('size-allocate' => sub {
-#        my ($widget, $allocation) = @_;
-#        $resize->($allocation->{width});
-#      });
-#    }
-
 sub add_captcha_image {
   my ($pane, $image_file) = @_;
   my $orig = Gtk3::Gdk::Pixbuf->new_from_file("$image_file");
@@ -415,12 +384,17 @@ sub handle_search_result {
   msg "Fetching detail: $detail->{text} <$detail->{url}>";
   $mech->get($detail->{url});
 
+  open(STDOUT,">","$case_no.new.html");
+  open(STDOUT,"|-","$html2");
+  open(STDOUT,"|-","tee", "$case_no.mid.html");
   my $html = $mech->content;
-  save_page("out/detail-$case_no.html", $html);
-  save_page("out/detail-$case_no.txt", page_text($html));
-  dump_tables("out/detail-$case_no.tables.tsv", $html);
-
-  print_detail_summary($case_no, $html);
+  say "$html";
+  close(STDOUT);
+  exit($?);
+#      save_page("out/detail-$case_no.html", $html);
+#      save_page("out/detail-$case_no.txt", page_text($html));
+#      dump_tables("out/detail-$case_no.tables.tsv", $html);
+#      print_detail_summary($case_no, $html);
 }
 
 sub search_params_for_case {
@@ -494,59 +468,59 @@ BEGIN {
   ) ;
 };
 
-sub print_detail_summary {
-  my ($case_no, $html) = @_;
-  my @text = split m{\n}, page_text($html);
-  msg "Saved detail outputs for $case_no.";
-  
-  for my $label (@labels) {
-    for my $text(@text) {
-      if ($text =~ /(\Q$label\E[^\n]+)/) {
-        msg "  " , length(clean_text($1));
-        last;
-      }
-    };
-  }
-}
+#    sub print_detail_summary {
+#      my ($case_no, $html) = @_;
+#      my @text = split m{\n}, page_text($html);
+#      msg "Saved detail outputs for $case_no.";
+#      
+#      for my $label (@labels) {
+#        for my $text(@text) {
+#          if ($text =~ /(\Q$label\E[^\n]+)/) {
+#            msg "  " , length(clean_text($1));
+#            last;
+#          }
+#        };
+#      }
+#    }
 
-sub dump_tables {
-  my ($name, $html) = @_;
-  my ($file)=path($name);
-  my $te = HTML::TableExtract->new(keep_html => 0);
-  $te->parse($html);
+#    sub dump_tables {
+#      my ($name, $html) = @_;
+#      my ($file)=path($name);
+#      my $te = HTML::TableExtract->new(keep_html => 0);
+#      $te->parse($html);
+#    
+#      my @lines;
+#      my $table_no = 0;
+#      for my $table ($te->tables) {
+#        $table_no++;
+#        my $row_no = 0;
+#        for my $row ($table->rows) {
+#          $row_no++;
+#          my @cells = map { clean_text($_ // "") } @$row;
+#          next unless grep { length } @cells;
+#          push @lines, join("\t", $table_no, $row_no, @cells);
+#        }
+#      }
+#    
+#      $file->touchpath->spew(join("", map { "$_\n" } @lines));
+#    }
 
-  my @lines;
-  my $table_no = 0;
-  for my $table ($te->tables) {
-    $table_no++;
-    my $row_no = 0;
-    for my $row ($table->rows) {
-      $row_no++;
-      my @cells = map { clean_text($_ // "") } @$row;
-      next unless grep { length } @cells;
-      push @lines, join("\t", $table_no, $row_no, @cells);
-    }
-  }
+#    sub save_page {
+#      my ($name, $content) = @_;
+#      die unless $name =~ m{^out/};
+#      path($name)->spew($content);
+#    }
 
-  $file->touchpath->spew(join("", map { "$_\n" } @lines));
-}
-
-sub save_page {
-  my ($name, $content) = @_;
-  die unless $name =~ m{^out/};
-  path($name)->spew($content);
-}
-
-sub page_text {
-  my ($html) = @_;
-  my $tree = HTML::TreeBuilder->new_from_content($html);
-  my $text = $tree->as_text_del("\n");
-  path("text")->spew(pp($text));
-  $tree->delete;
-
-  my @lines = grep { length } map { clean_text($_) } split /\n/, $text;
-  return join("\n", @lines, "");
-}
+#    sub page_text {
+#      my ($html) = @_;
+#      my $tree = HTML::TreeBuilder->new_from_content($html);
+#      my $text = $tree->as_text_del("\n");
+#      path("text")->spew(pp($text));
+#      $tree->delete;
+#    
+#      my @lines = grep { length } map { clean_text($_) } split /\n/, $text;
+#      return join("\n", @lines, "");
+#    }
 
 sub clean_text {
   my ($text) = @_;
