@@ -1,0 +1,576 @@
+#!/usr/bin/perl
+# vim: ts=2 sw=2 ft=perl
+eval 'exec perl -x -wS $0 ${1+"$@"}'
+  if 0;
+use strict;
+use feature 'signatures';
+$|++;
+use Carp::Always;
+use lib "lib";
+use common::sense;
+use autodie;
+use Nobody::Util;
+use HTML::TableExtract;
+use File::LibMagic;
+use File::Temp ();
+use GD;
+use GDUtil;
+use Gtk3;
+use Glib::Object::Introspection;
+my($script)=path(__FILE__);
+my($bin)=$script->parent;
+my($html2)=$bin->child("html2html");
+my($apikey)=map { split } qx(pass 2captcha);
+BEGIN {
+  Gtk3->init_check or die "Cannot open the GTK CAPTCHA window\n";
+};
+use HTML::TreeBuilder;
+use HTTP::Cookies;
+use JSON::PP qw(encode_json decode_json);
+use List::Util ();
+use Path::Tiny qw(path);
+use Term::ReadLine;
+use Term::ReadLine::Perl;
+use URI;
+use WWW::Mechanize;
+our (@VERSION) = qw( 0 1 0 );
+my $magic = File::LibMagic->new;
+my $root_url   = URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx");
+my $search_url = URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Search.aspx?ID=200");
+my $node_id    = "100,101,102,104,105,106,107, 108, 109,110,114,115,120,125,135";
+my $node_desc  = "22nd Circuit Court";
+
+sub get_mechs {
+  my (%cases) = map { $_, $_ } @_;
+  for(keys %cases) {
+    my $case_no = normalize_case_number($_);
+    $cases{$case_no}=WWW::Mechanize->new(
+      agent     => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+      autocheck => 1,
+      cookie_jar => HTTP::Cookies->new,
+    );
+  };
+  \%cases;
+};
+{
+  package Nobody::PP;
+  sub msg {
+    local($_)=pp(@_);
+    say STDERR loc($_);
+    return;
+  };
+  sub ret {
+    my($res)=shift;
+    msg(@_);
+    return $res;
+  };
+};
+BEGIN {
+  *main::msg=\&Nobody::PP::msg;
+};
+sub main {
+  system("rm -fr out");
+  my @cases= qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
+  #my @cases= qw( 25-001332-tv );
+  @cases = map { normalize_case_number($_) } @cases;
+  my(%cases)=%{get_mechs(@cases)};
+
+  for my $case_no (@cases) {
+    enter_probate_search($cases{$case_no},$root_url,$search_url);
+  }
+
+  my(@pending)=@cases;
+  while (@pending) {
+    my $sheet = save_captcha_sheet(\%cases, @pending);
+    my $captcha = prompt_for_captcha_batch($sheet, @pending);
+    return unless defined $captcha;
+
+    for my $case_no (splice @pending) {
+      my $mech = $cases{$case_no};
+      my $answer = $captcha->{$case_no};
+      if (!length $answer) {
+        msg "Skipping $case_no";
+        next;
+      }
+
+      submit_case_search($mech, $case_no, $answer);
+      my $html = $mech->content;
+#          save_page("out/search-$case_no.html", $html);
+#          system("pandoc out/search-$case_no.{html\\ -o,pdf}");
+#          dump_tables("out/search-$case_no.tables.tsv", $html);
+
+      if (needs_captcha($html)) {
+        msg "The site returned the search form for $case_no;";
+        msg "  the CAPTCHA was probably rejected.";
+        push @pending, $case_no;
+        next;
+      }
+      msg "handle_search_result\n";
+      handle_search_result($mech, $case_no, $html);
+    }
+
+  }
+}
+use HTML::Element;
+sub HTML::Element::as_text_del {
+    # Yet another iteratively implemented traverser
+    my ( $nillio ) = [];
+    my ( $this, $del, %options ) = @_;
+    my $skip_dels = $options{'skip_dels'} || 0;
+    my (@pile) = ($this);
+    my $tag;
+    my $text = '';
+    while (@pile) {
+        if ( !defined( $pile[0] ) ) {    # undef!
+                                         # no-op
+        }
+        elsif ( !ref( $pile[0] ) ) {     # text bit!  save it!
+            $text .= join($del,shift @pile,"");
+        }
+        else {                           # it's a ref -- traverse under it
+          unshift @pile, @{ $this->{'_content'} || $nillio }
+          unless ( $tag = ( $this = shift @pile )->{'_tag'} ) eq 'style'
+            or $tag eq 'script'
+            or ( $skip_dels and $tag eq 'del' );
+        }
+    }
+    return $text;
+}
+sub enter_probate_search($mech,$url,$search) {
+  msg "Loading launch page: $url";
+  $mech->get($url);
+
+  msg "Entering Civil, Family & Probate search: $search";
+  $mech->post($search, [
+    NodeID   => $node_id,
+    NodeDesc => $node_desc,
+  ]);
+
+  die "Search form did not load from $search\n"
+    unless $mech->content =~ /name=["']SearchParameters["']/i;
+}
+
+sub save_captcha_sheet {
+  my ($cases, @case_nos) = @_;
+  my @images;
+
+  for my $case_no (@case_nos) {
+    my ($image_file, $img) = save_captcha_image($cases->{$case_no}, $case_no);
+    msg "CAPTCHA image saved at: $image_file";
+    push @images, label_image($case_no, $img);
+  }
+
+  my $sheet = GDUtil::stack_slices(@images);
+  my $sheet_file = path("out/captchas.jpg");
+  $sheet = scale_to_fit($sheet);
+  $sheet_file->touchpath->spew($sheet->jpeg);
+  msg "CAPTCHA sheet saved at: $sheet_file";
+
+  return $sheet_file;
+}
+
+sub read_captcha_answers {
+  my ($result_file, @case_nos) = @_;
+  my %captcha;
+  my $rl = Term::ReadLine::Perl->new("dock");
+  say "Read the sheet top to bottom. Enter skips a case. Type q to quit.";
+
+  for my $case_no (@case_nos) {
+    my $answer = $rl->readline("$case_no captcha> ");
+    return unless defined $answer;
+    $answer = lc(join("", split(m{\s+}, $answer)));
+    return if $answer eq "q";
+    $captcha{$case_no} = $answer;
+  }
+
+  path($result_file)->spew_raw(encode_json(\%captcha));
+}
+sub label_image {
+  my ($label, $img) = @_;
+  my($name,$font);
+  for $name ( qw(Tiny  Small  Large Giant) ) {
+    my $tmp=GD::Font->$name;
+    next unless defined $tmp;
+    $font=$tmp;
+    eex({name=>$name, h=>$font->height, w=>$font->width} );
+  };
+  my $label_h = $font->height * 2;
+  my $label_w = length($label) * $font->width + 8;
+  my $w = $img->width > $label_w ? $img->width : $label_w;
+  my $h = $img->height + $label_h + 6;
+
+  my $row = GD::Image->newTrueColor($w, $h);
+  my $white = $row->colorAllocate(255,255,255);
+  my $black = $row->colorAllocate(0,0,0);
+  my $gray = $row->colorAllocate(190,190,190);
+
+  $row->filledRectangle(0, 0, $w, $h, $white);
+  $row->string($font, 4, 4, $label, $black);
+  $row->line(0, $label_h - 1, $w, $label_h - 1, $gray);
+  $row->copy($img, 0, $label_h + 3, 0, 0, $img->width, $img->height);
+
+  return $row;
+}
+
+sub vte {
+  state $vte_ready = 0;
+  unless ($vte_ready) {
+    Glib::Object::Introspection->setup(
+      basename => 'Vte', version => '2.91', package => 'Vte',
+    );
+    $vte_ready = 1;
+  }
+};
+sub prompt_for_captcha_batch {
+  vte;
+  my ($image_file, @case_nos) = @_;
+
+  my $temp = File::Temp->newdir;
+  my $result_file = path("$temp", "answers.json");
+
+  my $window = Gtk3::Window->new('toplevel');
+  $window->set_title('Docket CAPTCHAs');
+#      $window->set_default_size(820, 760);
+
+  my $pane = Gtk3::Paned->new('vertical');
+  my ($iw, $ih) = add_captcha_image($pane, $image_file);
+
+  my $terminal = Vte::Terminal->new;
+  $terminal->set_size(80, 6);                    # short terminal, ~6 rows
+  $pane->pack2($terminal, 0, 0);
+
+  my $screen = Gtk3::Gdk::Screen::get_default;
+  my ($sw, $sh) = ($screen->get_width, $screen->get_height);
+  my $term_h = 140;                              # keep in sync with check_fits
+  my $win_w  = List::Util::min($iw + 20, $sw - 40);
+  my $win_h  = List::Util::min($ih + $term_h, $sh - 80);
+
+  $window->set_default_size($win_w, $win_h);
+  $pane->set_position($win_h - $term_h);         # image gets everything above
+  $window->add($pane);
+
+  my $status;
+  $terminal->signal_connect('child-exited' => sub {
+    ($status) = $_[1];
+    $window->destroy;
+  });
+  $window->signal_connect(destroy => sub { Gtk3->main_quit });
+  my ($started, $pid) = $terminal->spawn_sync(
+    [], undef,
+    [$^X, "" . path($0)->absolute, '--captcha-input', "$result_file", @case_nos],
+    undef, [], undef, undef, undef,
+  );
+  die "Could not start the CAPTCHA prompt\n" unless $started;
+  $window->show_all;
+  $terminal->grab_focus;
+  Gtk3->main;
+  unless (defined $status) {
+    kill 'TERM', $pid;
+    return;
+  }
+  die "CAPTCHA prompt exited with status $status\n" if $status;
+  return unless $result_file->exists;
+  return decode_json($result_file->slurp_raw);
+}
+
+sub add_captcha_image {
+  my ($pane, $image_file) = @_;
+  my $orig = Gtk3::Gdk::Pixbuf->new_from_file("$image_file");
+  my ($ow, $oh) = ($orig->get_width, $orig->get_height);
+
+  my $area = Gtk3::DrawingArea->new;
+  $area->set_size_request(1, 1);          # lets the pane shrink below image size
+
+  my ($cache, $cw, $ch);
+  $area->signal_connect(draw => sub {
+    my ($w, $cr) = @_;
+    my ($aw, $ah) = ($w->get_allocated_width, $w->get_allocated_height);
+    my $s = List::Util::min($aw / $ow, $ah / $oh, 1);   # fit; never zoom in
+    my ($tw, $th) = (List::Util::max(1, int($ow * $s + .5)),
+                     List::Util::max(1, int($oh * $s + .5)));
+
+    if (!$cache || $cw != $tw || $ch != $th) {
+      $cache = ($s == 1) ? $orig : $orig->scale_simple($tw, $th, 'hyper');
+      ($cw, $ch) = ($tw, $th);
+    }
+    Gtk3::Gdk::cairo_set_source_pixbuf($cr, $cache,
+      int(($aw - $tw) / 2), 0);             # center horizontally
+    $cr->paint;
+    return 0;
+  });
+
+  $pane->pack1($area, 1, 1);                # resize=1, shrink=1
+  return ($ow, $oh);
+}
+
+sub check_fits {
+  my ($w, $h) = @_;
+  my $screen = Gtk3::Gdk::Screen::get_default;
+  my $max_w  = $screen->get_width  - 40;
+  my $max_h  = $screen->get_height - 80 - 140;   # 140 = $term_h in the prompt sub
+  die "too big: ${w}x${h} > ${max_w}x${max_h}\n"
+    if $w > $max_w or $h > $max_h;
+}
+
+sub scale_to_fit {
+  my ($sheet) = @_;
+  for my $f (reverse 1 .. 10) {
+    my $scaled = eval {
+      check_fits($sheet->width * $f, $sheet->height * $f);
+      GDUtil::scale($sheet, $f, $f);
+    };
+    return $scaled if $scaled;
+    msg "scale ${f}x doesn't fit; trying smaller";
+  }
+  die "CAPTCHA sheet doesn't fit the screen even at 1x\n";
+}
+
+sub save_captcha_image {
+  my ($mech,$case_no) = @_;
+
+  my $image = $mech->find_image(id => "search_samplecaptcha_CaptchaImage")
+    or die "CAPTCHA image not found on search page\n";
+
+  my $url = URI->new_abs($image->url, $mech->uri);
+  $url->query(($url->query || "") . "&d=" . time);
+
+  $mech->get($url);
+  my($img)=$mech->content();
+  $img=GDUtil::fromData($img);
+  my $file = path("out/captcha-$case_no.jpg");
+  $file->touchpath->spew($img->jpeg);
+  $mech->back;
+
+  return ($file, $img);
+}
+
+sub submit_case_search {
+  my ($mech, $case_no, $captcha) = @_;
+
+  $mech->form_name("SearchParameters");
+
+  $mech->set_fields(
+    CodeTextBox        => $captcha,
+    SearchBy           => "0",
+    CaseSearchMode     => "CaseNumber",
+    CaseSearchValue    => $case_no,
+    CaseStatusType     => "0",
+    SortBy             => "casenumber",
+    SearchType         => "CASE",
+    SearchMode         => "CASENUMBER",
+    NameTypeKy         => "",
+    BaseConnKy         => "",
+    StatusType         => "true",
+    ShowInactive       => "",
+    AllStatusTypes     => "true",
+    CaseCategories     => "",
+    RequireFirstName   => "",
+    CaseTypeIDs        => "",
+    HearingTypeIDs     => "",
+    SearchParams       => search_params_for_case($case_no),
+  );
+
+  $mech->click("SearchSubmit");
+}
+
+sub handle_search_result {
+  my ($mech, $case_no, $html) = @_;
+
+  my @links = extract_case_detail_links($mech,$html);
+  unless (@links) {
+    msg "No CaseDetail links found for $case_no. Saved search HTML and table dump for inspection.";
+    return;
+  }
+
+  my $detail = best_detail_link($case_no, @links);
+  msg "Fetching detail: $detail->{text} <$detail->{url}>";
+  $mech->get($detail->{url});
+
+  open(STDOUT,">","$case_no.new.html");
+  open(STDOUT,"|-","$html2");
+  open(STDOUT,"|-","tee", "$case_no.mid.html");
+  my $html = $mech->content;
+  say "$html";
+  close(STDOUT);
+  exit($?);
+#      save_page("out/detail-$case_no.html", $html);
+#      save_page("out/detail-$case_no.txt", page_text($html));
+#      dump_tables("out/detail-$case_no.tables.tsv", $html);
+#      print_detail_summary($case_no, $html);
+}
+
+sub search_params_for_case {
+  my ($case_no) = @_;
+
+  return join "||",
+    "SearchBy~~Search By:~~Case~~Case",
+    "CaseNumberOption~~Case Search Mode:~~CaseNumber~~Number",
+    "CaseSearchValue~~Case Number:~~$case_no~~$case_no",
+    "AllOption~~All~~0~~All",
+    "selectSortBy~~Sort By:~~Case Number~~Case Number";
+}
+
+sub needs_captcha {
+  my ($html) = @_;
+  return $html =~ /id=["']CodeTextBox["']/i
+      && $html =~ /search_samplecaptcha_CaptchaImage/i;
+}
+
+sub extract_case_detail_links {
+  my ($mech,$html) = @_;
+
+  my $tree = HTML::TreeBuilder->new_from_content($html);
+  my @links;
+
+  for my $a ($tree->look_down(_tag => "a")) {
+    my $href = $a->attr("href") // next;
+    next unless $href =~ /CaseDetail\.aspx\?CaseID=\d+/i;
+
+    my $text = clean_text($a->as_text);
+    push @links, {
+      text => $text || $href,
+      url  => URI->new_abs($href, $mech->uri)->as_string,
+    };
+  }
+
+  $tree->delete;
+
+  my %seen;
+  return grep { !$seen{$_->{url}}++ } @links;
+}
+
+sub best_detail_link {
+  my ($case_no, @links) = @_;
+
+  for my $link (@links) {
+    return $link if normalize_case_number($link->{text}) eq $case_no;
+  }
+
+  return $links[0];
+}
+sub trav {
+  my ($obj)=shift;
+  my ($res);
+  my ($type)=reftype($obj);
+  if($type eq 'HASH') {
+    $res={ %{$obj} };
+  } elsif ( $type eq 'ARRAY' ) {
+    $res=[ @{$obj} ];
+  } elsif ( $type eq 'SCALAR' or $type eq 'REF' ) {
+    local($_)=$obj;
+    $res=\$_;
+  } else {
+    die "type=$type";
+  };
+};
+our(@labels);
+BEGIN {
+  @labels=split m{\n},qq(
+  Case No.\nCase Type:\nDate Filed:\nLocation:\nJudicial Officer:\n
+  ) ;
+};
+
+#    sub print_detail_summary {
+#      my ($case_no, $html) = @_;
+#      my @text = split m{\n}, page_text($html);
+#      msg "Saved detail outputs for $case_no.";
+#      
+#      for my $label (@labels) {
+#        for my $text(@text) {
+#          if ($text =~ /(\Q$label\E[^\n]+)/) {
+#            msg "  " , length(clean_text($1));
+#            last;
+#          }
+#        };
+#      }
+#    }
+
+#    sub dump_tables {
+#      my ($name, $html) = @_;
+#      my ($file)=path($name);
+#      my $te = HTML::TableExtract->new(keep_html => 0);
+#      $te->parse($html);
+#    
+#      my @lines;
+#      my $table_no = 0;
+#      for my $table ($te->tables) {
+#        $table_no++;
+#        my $row_no = 0;
+#        for my $row ($table->rows) {
+#          $row_no++;
+#          my @cells = map { clean_text($_ // "") } @$row;
+#          next unless grep { length } @cells;
+#          push @lines, join("\t", $table_no, $row_no, @cells);
+#        }
+#      }
+#    
+#      $file->touchpath->spew(join("", map { "$_\n" } @lines));
+#    }
+
+#    sub save_page {
+#      my ($name, $content) = @_;
+#      die unless $name =~ m{^out/};
+#      path($name)->spew($content);
+#    }
+
+#    sub page_text {
+#      my ($html) = @_;
+#      my $tree = HTML::TreeBuilder->new_from_content($html);
+#      my $text = $tree->as_text_del("\n");
+#      path("text")->spew(pp($text));
+#      $tree->delete;
+#    
+#      my @lines = grep { length } map { clean_text($_) } split /\n/, $text;
+#      return join("\n", @lines, "");
+#    }
+
+sub clean_text {
+  my ($text) = @_;
+  $text //= "";
+  $text =~ s/\x{a0}/ /g;
+  $text =~ s/\s+/ /g;
+  $text =~ s/^\s+|\s+$//g;
+  return $text;
+}
+
+sub normalize_case_number {
+  my ($case_no) = @_;
+  $case_no = clean_text($case_no);
+
+  if ($case_no =~ /^(\d{2})-(\d+)-([A-Za-z]{2})$/) {
+    return sprintf "%02d-%06d-%s", $1, $2, uc $3;
+  }
+
+  return uc $case_no;
+}
+if (($ARGV[0] // '') eq '--captcha-input') {
+  shift @ARGV;
+  read_captcha_answers(@ARGV);
+} else {
+  main;
+}
+#    sub prompt_for_captcha {
+#      my ($mech,$case_no) = @_;
+#    
+#      while (1) {
+#        my ($image_file) = save_captcha_image($mech,$case_no);
+#        say "CAPTCHA image saved at: $image_file";
+#        my($pid);
+#    
+#        unless($pid=fork) {
+#          exec("eom $image_file");
+#          die "xxx";
+#        };
+#        for($_) {
+#          $_=undef;
+#          print "Enter CAPTCHA for $case_no, or r to reload, or q to quit: ";
+#          while(!defined){
+#            $_  = lc(join("",split(m{\s+},$rl->readline("prompt> ")//"")));
+#            eex({input=>$_});
+#            return $_ if defined and length > 3;
+#            return undef if $_ eq 'r';
+#            die "stopped by user" if $_ eq 'q';
+#          };
+#        };
+#      }
+#    }
