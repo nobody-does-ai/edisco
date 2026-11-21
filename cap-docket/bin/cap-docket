@@ -20,6 +20,7 @@ use Glib::Object::Introspection;
 my($script)=path(__FILE__);
 my($bin)=$script->parent;
 my($html2)=$bin->child("html2html");
+my($apikey)=map { split } qx(pass 2captcha);
 BEGIN {
   Gtk3->init_check or die "Cannot open the GTK CAPTCHA window\n";
 };
@@ -32,15 +33,6 @@ use Term::ReadLine;
 use Term::ReadLine::Perl;
 use URI;
 use WWW::Mechanize;
-my $vte_ready = 0;
-BEGIN {
-  unless ($vte_ready) {
-    Glib::Object::Introspection->setup(
-      basename => 'Vte', version => '2.91', package => 'Vte',
-    );
-    $vte_ready = 1;
-  }
-};
 our (@VERSION) = qw( 0 1 0 );
 my $magic = File::LibMagic->new;
 my $root_url   = URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Default.aspx");
@@ -78,7 +70,7 @@ BEGIN {
 };
 sub main {
   system("rm -fr out");
-  my @cases= qw( 25-001332-tv ); #26-000195-tv 26-000196-tv 26-000667-tv );
+  my @cases= qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
   #my @cases= qw( 25-001332-tv );
   @cases = map { normalize_case_number($_) } @cases;
   my(%cases)=%{get_mechs(@cases)};
@@ -220,7 +212,17 @@ sub label_image {
   return $row;
 }
 
+sub vte {
+  state $vte_ready = 0;
+  unless ($vte_ready) {
+    Glib::Object::Introspection->setup(
+      basename => 'Vte', version => '2.91', package => 'Vte',
+    );
+    $vte_ready = 1;
+  }
+};
 sub prompt_for_captcha_batch {
+  vte;
   my ($image_file, @case_nos) = @_;
 
   my $temp = File::Temp->newdir;
