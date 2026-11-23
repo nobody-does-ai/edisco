@@ -39,6 +39,10 @@ my $root_url   = URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Default.asp
 my $search_url = URI->new("https://tcweb.ewashtenaw.org/PublicAccess/Search.aspx?ID=200");
 my $node_id    = "100,101,102,104,105,106,107, 108, 109,110,114,115,120,125,135";
 my $node_desc  = "22nd Circuit Court";
+my @cases= qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
+  $SIG{INT}=sub {
+    say STDERR "OUCH!";
+  };
 
 sub get_mechs {
   my (%cases) = map { $_, $_ } @_;
@@ -70,7 +74,6 @@ BEGIN {
 };
 sub main {
   system("rm -fr out");
-  my @cases= qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
   #my @cases= qw( 25-001332-tv );
   @cases = map { normalize_case_number($_) } @cases;
   my(%cases)=%{get_mechs(@cases)};
@@ -236,17 +239,17 @@ sub prompt_for_captcha_batch {
   my ($iw, $ih) = add_captcha_image($pane, $image_file);
 
   my $terminal = Vte::Terminal->new;
-  $terminal->set_size(80, 6);                    # short terminal, ~6 rows
+  $terminal->set_size(80, 6);                 
   $pane->pack2($terminal, 0, 0);
 
   my $screen = Gtk3::Gdk::Screen::get_default;
   my ($sw, $sh) = ($screen->get_width, $screen->get_height);
-  my $term_h = 140;                              # keep in sync with check_fits
+  my $term_h = 140;                          
   my $win_w  = List::Util::min($iw + 20, $sw - 40);
   my $win_h  = List::Util::min($ih + $term_h, $sh - 80);
 
   $window->set_default_size($win_w, $win_h);
-  $pane->set_position($win_h - $term_h);         # image gets everything above
+  $pane->set_position($win_h - $term_h);    
   $window->add($pane);
 
   my $status;
