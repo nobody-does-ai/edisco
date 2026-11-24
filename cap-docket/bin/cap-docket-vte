@@ -381,7 +381,7 @@ sub handle_search_result {
 
   my @links = extract_case_detail_links($mech,$html);
   unless (@links) {
-    msg "No CaseDetail links found for $case_no. Saved search HTML and table dump for inspection.";
+    msg "No CaseDetail links found for $case_no.";
     return;
   }
 
@@ -389,17 +389,8 @@ sub handle_search_result {
   msg "Fetching detail: $detail->{text} <$detail->{url}>";
   $mech->get($detail->{url});
 
-  open(STDOUT,">","$case_no.new.html");
-  open(STDOUT,"|-","$html2");
-  open(STDOUT,"|-","tee", "$case_no.mid.html");
   my $html = $mech->content;
-  say "$html";
-  close(STDOUT);
-  exit($?);
-#      save_page("out/detail-$case_no.html", $html);
-#      save_page("out/detail-$case_no.txt", page_text($html));
-#      dump_tables("out/detail-$case_no.tables.tsv", $html);
-#      print_detail_summary($case_no, $html);
+  path("$case_no/detail.html")->touchpath->spew($html);
 }
 
 sub search_params_for_case {
