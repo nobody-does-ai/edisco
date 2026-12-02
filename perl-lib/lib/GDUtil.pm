@@ -78,7 +78,7 @@ sub scale {
 sub stack_slices {
   local (@_) = @_;
   die "stack_slices: need at least one slice" unless @_;
-  my($dx,$sy)=(0,0);
+  my($dx,$dy)=(0,0);
   my($sx,$sy)=(0,0);
   my $w = max(map{$_->width}@_);
   my $h = 3601;

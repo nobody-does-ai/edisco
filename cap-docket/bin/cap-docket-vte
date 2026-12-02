@@ -40,23 +40,6 @@ my @cases= qw( 25-001332-tv 26-000195-tv 26-000196-tv 26-000667-tv );
 $SIG{INT}=sub {
   say STDERR "OUCH!";
 };
-
-{
-  package Nobody::PP;
-  sub msg {
-    local($_)=pp(@_);
-    say STDERR loc($_);
-    return;
-  };
-  sub ret {
-    my($res)=shift;
-    msg(@_);
-    return $res;
-  };
-};
-BEGIN {
-  *main::msg=\&Nobody::PP::msg;
-};
 sub main {
   system('rm', '-fr', 'out') == 0 or die "Could not clear out\n";
   path('out')->mkpath;
@@ -64,25 +47,8 @@ sub main {
   my %children;
   my $failed = 0;
   for my $case_no (map { normalize_case_number($_) } @cases) {
-    if ($pid == 0) {
-      Gtk3->init_check or die "Cannot open the GTK CAPTCHA window\n";
-      process_case($case_no);
-    }
-    $children{$pid} = $case_no;
+    process_case($case_no);
   }
-
-  for my $pid (keys %children) {
-    my $reaped;
-    do {
-      $reaped = waitpid($pid, 0);
-    } while ($reaped == -1 && $! == EINTR);
-    if ($reaped == -1 || $? != 0) {
-      my $reason = $reaped == -1 ? "$!" : sprintf('wait status %d', $?);
-      warn "Case $children{$pid} failed: $reason\n";
-      $failed = 1;
-    }
-  }
-  return $failed;
 }
 
 sub process_case {
