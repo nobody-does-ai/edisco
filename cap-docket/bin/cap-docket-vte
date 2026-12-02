@@ -64,16 +64,9 @@ sub main {
   my %children;
   my $failed = 0;
   for my $case_no (map { normalize_case_number($_) } @cases) {
-    my $pid = fork;
-    unless (defined $pid) {
-      die "Could not fork for $case_no: $!\n";
-      $failed = 1;
-      next;
-    }
     if ($pid == 0) {
       Gtk3->init_check or die "Cannot open the GTK CAPTCHA window\n";
       process_case($case_no);
-      exit 0;
     }
     $children{$pid} = $case_no;
   }
