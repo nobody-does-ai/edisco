@@ -84,28 +84,28 @@ sub process_case {
 }
 use HTML::Element;
 sub HTML::Element::as_text_del {
-    # Yet another iteratively implemented traverser
-    my ( $nillio ) = [];
-    my ( $this, $del, %options ) = @_;
-    my $skip_dels = $options{'skip_dels'} || 0;
-    my (@pile) = ($this);
-    my $tag;
-    my $text = '';
-    while (@pile) {
-        if ( !defined( $pile[0] ) ) {    # undef!
-                                         # no-op
-        }
-        elsif ( !ref( $pile[0] ) ) {     # text bit!  save it!
-            $text .= join($del,shift @pile,"");
-        }
-        else {                           # it's a ref -- traverse under it
-          unshift @pile, @{ $this->{'_content'} || $nillio }
-          unless ( $tag = ( $this = shift @pile )->{'_tag'} ) eq 'style'
-            or $tag eq 'script'
-            or ( $skip_dels and $tag eq 'del' );
-        }
+  # Yet another iteratively implemented traverser
+  my ( $nillio ) = [];
+  my ( $this, $del, %options ) = @_;
+  my $skip_dels = $options{'skip_dels'} || 0;
+  my (@pile) = ($this);
+  my $tag;
+  my $text = '';
+  while (@pile) {
+    if ( !defined( $pile[0] ) ) {    # undef!
+      # no-op
     }
-    return $text;
+    elsif ( !ref( $pile[0] ) ) {     # text bit!  save it!
+      $text .= join($del,shift @pile,"");
+    }
+    else {                           # it's a ref -- traverse under it
+      unshift @pile, @{ $this->{'_content'} || $nillio }
+      unless ( $tag = ( $this = shift @pile )->{'_tag'} ) eq 'style'
+        or $tag eq 'script'
+        or ( $skip_dels and $tag eq 'del' );
+    }
+  }
+  return $text;
 }
 sub enter_probate_search($mech,$url,$search) {
   msg "Loading launch page: $url";
@@ -193,7 +193,7 @@ sub prompt_for_captcha_batch {
 
   my $window = Gtk3::Window->new('toplevel');
   $window->set_title("Docket CAPTCHA: $case_nos[0]");
-#      $window->set_default_size(820, 760);
+  $window->set_default_size(820, 760);
 
   my $pane = Gtk3::Paned->new('vertical');
   my ($iw, $ih) = add_captcha_image($pane, $image_file);
@@ -269,15 +269,22 @@ sub add_captcha_image {
 sub check_fits {
   my ($w, $h) = @_;
   my $screen = Gtk3::Gdk::Screen::get_default;
+  eex({screen=>$screen});
+  die "no screen" unless defined($screen);
   my $max_w  = $screen->get_width  - 40;
   my $max_h  = $screen->get_height - 80 - 140;   # 140 = $term_h in the prompt sub
+  eex({w=>$max_w, h=>$max_h});
   die "too big: ${w}x${h} > ${max_w}x${max_h}\n"
     if $w > $max_w or $h > $max_h;
 }
 
 sub scale_to_fit {
   my ($sheet) = @_;
+  my $screen = Gtk3::Gdk::Screen::get_default;
+  eex({screen=>$screen});
+  die "no screen" unless defined $screen;
   for my $f (reverse 1 .. 10) {
+    eex($sheet);
     my $scaled = eval {
       check_fits($sheet->width * $f, $sheet->height * $f);
       GDUtil::scale($sheet, $f, $f);
@@ -285,7 +292,7 @@ sub scale_to_fit {
     return $scaled if $scaled;
     msg "scale ${f}x doesn't fit; trying smaller";
   }
-  die "CAPTCHA sheet doesn't fit the screen even at 1x\n";
+  return $sheet;
 }
 
 sub save_captcha_image {
@@ -349,8 +356,7 @@ sub handle_search_result {
   msg "Fetching detail: $detail->{text} <$detail->{url}>";
   $mech->get($detail->{url});
 
-  my $html = $mech->content;
-  path("$case_no/detail.html")->touchpath->spew($html);
+  path("$case_no/detail.html")->touchpath->spew($mech->content);
 }
 
 sub search_params_for_case {

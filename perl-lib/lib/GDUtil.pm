@@ -1,14 +1,16 @@
 package GDUtil;
 use Nobody::Util;
 use Nobody::PP;
-*eex=\&Nobody::PP::eex;
 use GD::Image;
+use strict;
 our(@EXPORT);
 BEGIN {
   (@EXPORT)=qw( slice extract_slice stack_slices square side_by_side );
 };
 require Exporter;
-*import=\&Exporter::import;
+sub import {
+  goto \&Exporter::import;
+};
 sub slice {
   my ($im, $c, $y1, $y2) = @_;
   die "slice_y: empty slice (y1=$y1 y2=$y2)" unless $y2>$y1;
@@ -64,6 +66,7 @@ sub scale {
   my($img,$mx,$my)=@_;
   die "usage: scalar(img,x-factor [,y-factor])" unless defined $mx;
   $my=$mx unless defined $my;
+  eex({mx=>$mx,my=>$my});
   my($h,$w)=$img->getBounds();
   my($res)=GD::Image->newTrueColor($h*$my,$w*$mx);
   ($h,$w)=$res->getBounds();
