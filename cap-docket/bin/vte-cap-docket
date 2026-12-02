@@ -125,9 +125,11 @@ sub save_case_captcha {
   my ($mech, $case_no) = @_;
   my ($image_file, $img) = save_captcha_image($mech, $case_no);
   msg "CAPTCHA image saved at: $image_file";
+  my $screen = Gtk3::Gdk::Screen::get_default;
+  eex({screen=>$screen});
 
   my $sheet = scale_to_fit($img);
-  my $sheet_file = path("out/$case_no/captcha.jpg");
+  my $sheet_file = path("out/$case_no.jpg");
   $sheet_file->touchpath->spew($sheet->jpeg);
   return $sheet_file;
 }
@@ -148,33 +150,6 @@ sub read_captcha_answers {
 
   path($result_file)->spew_raw(encode_json(\%captcha));
 }
-#    sub label_image {
-#      my ($label, $img) = @_;
-#      my($name,$font);
-#      for ( qw(Tiny  Small  Large Giant) ) {
-#        my $tmp=GD::Font->$name;
-#        next unless defined $tmp;
-#        $font=$tmp;
-#        eex({name=>$name, h=>$font->height, w=>$font->width} );
-#      };
-#      my $label_h = $font->height * 2;
-#      my $label_w = length($label) * $font->width + 8;
-#      my $w = $img->width > $label_w ? $img->width : $label_w;
-#      my $h = $img->height + $label_h + 6;
-#    
-#      my $row = GD::Image->newTrueColor($w, $h);
-#      my $white = $row->colorAllocate(255,255,255);
-#      my $black = $row->colorAllocate(0,0,0);
-#      my $gray = $row->colorAllocate(190,190,190);
-#    
-#      $row->filledRectangle(0, 0, $w, $h, $white);
-#      $row->string($font, 4, 4, $label, $black);
-#      $row->line(0, $label_h - 1, $w, $label_h - 1, $gray);
-#      $row->copy($img, 0, $label_h + 3, 0, 0, $img->width, $img->height);
-#    
-#      return $row;
-#    }
-
 sub vte {
   state $vte_ready = 0;
   unless ($vte_ready) {
@@ -203,6 +178,7 @@ sub prompt_for_captcha_batch {
   $pane->pack2($terminal, 0, 0);
 
   my $screen = Gtk3::Gdk::Screen::get_default;
+  eex({screen=>$screen});
   my ($sw, $sh) = ($screen->get_width, $screen->get_height);
   my $term_h = 140;                          
   my $win_w  = List::Util::min($iw + 20, $sw - 40);
@@ -429,60 +405,6 @@ BEGIN {
   Case No.\nCase Type:\nDate Filed:\nLocation:\nJudicial Officer:\n
   ) ;
 };
-
-#    sub print_detail_summary {
-#      my ($case_no, $html) = @_;
-#      my @text = split m{\n}, page_text($html);
-#      msg "Saved detail outputs for $case_no.";
-#      
-#      for my $label (@labels) {
-#        for my $text(@text) {
-#          if ($text =~ /(\Q$label\E[^\n]+)/) {
-#            msg "  " , length(clean_text($1));
-#            last;
-#          }
-#        };
-#      }
-#    }
-
-#    sub dump_tables {
-#      my ($name, $html) = @_;
-#      my ($file)=path($name);
-#      my $te = HTML::TableExtract->new(keep_html => 0);
-#      $te->parse($html);
-#    
-#      my @lines;
-#      my $table_no = 0;
-#      for my $table ($te->tables) {
-#        $table_no++;
-#        my $row_no = 0;
-#        for my $row ($table->rows) {
-#          $row_no++;
-#          my @cells = map { clean_text($_ // "") } @$row;
-#          next unless grep { length } @cells;
-#          push @lines, join("\t", $table_no, $row_no, @cells);
-#        }
-#      }
-#    
-#      $file->touchpath->spew(join("", map { "$_\n" } @lines));
-#    }
-
-#    sub save_page {
-#      my ($name, $content) = @_;
-#      die unless $name =~ m{^out/};
-#      path($name)->spew($content);
-#    }
-
-#    sub page_text {
-#      my ($html) = @_;
-#      my $tree = HTML::TreeBuilder->new_from_content($html);
-#      my $text = $tree->as_text_del("\n");
-#      path("text")->spew(pp($text));
-#      $tree->delete;
-#    
-#      my @lines = grep { length } map { clean_text($_) } split /\n/, $text;
-#      return join("\n", @lines, "");
-#    }
 
 sub clean_text {
   my ($text) = @_;
