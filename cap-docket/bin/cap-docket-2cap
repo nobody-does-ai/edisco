@@ -13,6 +13,7 @@ use Nobody::Util;
 use HTML::TableExtract;
 use File::LibMagic;
 use File::Temp ();
+use IO::Sel;
 use GD;
 use GDUtil;
 my($script)=path(__FILE__);
@@ -87,7 +88,6 @@ sub open_pipes() {
   @_ = map { normalize_case_number($_) } case_list;
   for(@_) {
     if(open($cases{$_}[0],"-|")) {
-      nonblock($cases{$_}[0]);
       $cases{$_}[1]=$_;
       my($buf)="";
       $cases{$_}[2]=\$buf;
@@ -96,7 +96,6 @@ sub open_pipes() {
     };
   };
   eex(\%cases);
-  require IO::Sel;
   my($sel)=IO::Sel->new;
   $sel->add($_) for values %cases;
   eex($sel);

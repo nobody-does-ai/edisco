@@ -8,7 +8,6 @@ package IO::Sel;
 
 use     strict;
 use warnings::register;
-require Exporter;
 
 our $VERSION = "1.55";
 
